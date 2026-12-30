@@ -394,7 +394,7 @@ fn row(row: &Row, place: Option<&Place>) -> String {
 fn screen_row(row: &ScreenRow, place: Option<&Place>) -> String {
     let space = place.map_or("shell", |place| place.space.text());
     let tab = place.map_or(row.folder.text(), |place| place.tab.text());
-    json!({"id": row.pane.number(), "space": space, "tab": tab, "label": row.name.text(), "kind": "term", "status": "idle", "asks": [], "size": size_json(row.size)}).to_string()
+    json!({"name": row.id.text(), "id": row.pane.number(), "space": space, "tab": tab, "label": row.name.text(), "kind": "term", "status": "idle", "asks": [], "size": size_json(row.size)}).to_string()
 }
 
 fn chat(pane: Link, message: &Message) -> String {

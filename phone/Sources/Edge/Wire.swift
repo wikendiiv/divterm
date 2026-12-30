@@ -155,7 +155,8 @@ enum Wire {
       id: PaneID(number: id), space: label(value["space"]), tab: label(value["tab"]),
       label: label(value["label"]), status: status(value["status"] as? String),
       asks: (value["asks"] as? [Dict] ?? []).compactMap(ask),
-      face: size(value["size"]).map(Face.term) ?? .agent)
+      face: size(value["size"]).map(Face.term) ?? .agent,
+      host: ((value["name"] ?? value["inside"]) as? String).map(Label.init(text:)))
   }
 
   private static func ask(_ value: Dict) -> Ask? {

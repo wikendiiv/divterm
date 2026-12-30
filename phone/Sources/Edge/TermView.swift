@@ -102,6 +102,16 @@ struct TermView: View {
   ]
 
   @State private var isClosing = false
+  /// ふつうの鍵盤で打つ 1 行。日本語の変換も、ここでできる。
+  @State private var line = ""
+  @FocusState private var isTyping: Bool
+
+  /// 打った 1 行を送り、Enter を押す。空なら、Enter だけ。
+  private func submit() {
+    store.screen.send(line + "\r")
+    line = ""
+    isTyping = true
+  }
 
   var body: some View {
     VStack(spacing: 0) {
@@ -110,6 +120,29 @@ struct TermView: View {
       }
       .background(Ink.ground)
       .onTapGesture { _ = store.screen.view.becomeFirstResponder() }
+      HStack(spacing: 6) {
+        Text("$").font(.bold14).foregroundStyle(Ink.green)
+        TextField(
+          "", text: $line,
+          prompt: Text("ここに打って、送る（日本語も）").foregroundStyle(Ink.dim)
+        )
+        .focused($isTyping).textFieldStyle(.plain).autocorrectionDisabled()
+        .textInputAutocapitalization(.never).submitLabel(.send)
+        .onSubmit { submit() }
+        .padding(.horizontal, 8).frame(minHeight: 40)
+        .background(Ink.ground, in: RoundedRectangle(cornerRadius: 6))
+        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Ink.edge, lineWidth: 1))
+        Button {
+          submit()
+        } label: {
+          Text(line.isEmpty ? "⏎" : "送る").font(.bold14).foregroundStyle(Ink.ground)
+            .padding(.horizontal, 12).frame(height: 40)
+            .background(Ink.blue, in: RoundedRectangle(cornerRadius: 6))
+        }
+        .buttonStyle(.plain).accessibilityLabel(line.isEmpty ? "Enter を送る" : "打った 1 行を送る")
+      }
+      .padding(.horizontal, 6).padding(.vertical, 4).background(Ink.board)
+      .disabled(store.model.grant == .read)
       ScrollView(.horizontal, showsIndicators: false) {
         HStack(spacing: 4) {
           Button("閉じる") { isClosing = true }
@@ -123,9 +156,17 @@ struct TermView: View {
               .frame(minWidth: 40, minHeight: 34)
               .background(Ink.face, in: RoundedRectangle(cornerRadius: 4))
           }
-          Button("⌨") { _ = store.screen.view.resignFirstResponder() }
-            .frame(minWidth: 40, minHeight: 34).foregroundStyle(Ink.mid)
-            .accessibilityLabel("鍵盤をしまう")
+          Button("⌨") {
+            // 1 字ずつ、そのまま打つ鍵盤（vim など）。出ていれば、しまう
+            if store.screen.view.isFirstResponder || isTyping {
+              isTyping = false
+              _ = store.screen.view.resignFirstResponder()
+            } else {
+              _ = store.screen.view.becomeFirstResponder()
+            }
+          }
+          .frame(minWidth: 40, minHeight: 34).foregroundStyle(Ink.mid)
+          .accessibilityLabel("1 字ずつ打つ鍵盤を、出す・しまう")
         }
         .padding(.horizontal, 6)
       }

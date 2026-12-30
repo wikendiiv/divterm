@@ -62,6 +62,8 @@ struct Pane: Hashable, Sendable, Identifiable {
   let status: Status
   let asks: [Ask]
   let face: Face
+  /// 端末なら、その名前。`claude` なら、動いている端末の名前。
+  let host: Label?
 }
 
 enum DiffLine: Hashable, Sendable {
@@ -274,6 +276,13 @@ func reduce(_ model: Model, _ event: Event) -> (Model, [Effect]) {
     return (model.with(link: .online, grant: grant), watching(model.current))
   case .panes(let panes):
     let listed = model.with(panes: panes)
+    // 見ている端末の中で `claude` が始まったら、会話の画面に替える。端末は、点で隣に残る
+    if let now = listed.pane, case .term = now.face, let host = now.host,
+      let agent = panes.first(where: { $0.face == .agent && $0.host == host }),
+      !model.panes.contains(where: { $0.id == agent.id })
+    {
+      return (listed.with(current: .pane(agent.id), chat: .empty), [.watch(agent.id)])
+    }
     if listed.pane != nil { return (listed, []) }
     // 見ていたペインが閉じた。待っているものを先に出す
     guard let first = listed.attention.first ?? panes.first else {

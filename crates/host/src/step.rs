@@ -228,6 +228,8 @@ pub struct Row {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScreenRow {
     pub pane: Link,
+    /// 端末の名前。中で動く `claude` の行の `inside` と、同じ字。
+    pub id: Word,
     pub name: Word,
     pub folder: Word,
     pub size: Size,
@@ -796,6 +798,7 @@ fn moved(state: State, event: Event) -> (State, Vec<Send>) {
         } => {
             let row = ScreenRow {
                 pane,
+                id: id.clone(),
                 name,
                 folder,
                 size,
