@@ -12,6 +12,23 @@ struct Label: Hashable, Sendable {
   static let empty = Label(text: "")
 }
 
+/// 端末の大きさ。桁も行も 1〜1000。
+struct TermSize: Hashable, Sendable {
+  let cols: Int
+  let rows: Int
+
+  init?(cols: Int, rows: Int) {
+    guard (1...1000).contains(cols), (1...1000).contains(rows) else { return nil }
+    self.cols = cols
+    self.rows = rows
+  }
+}
+
+/// 端末を流れるバイト列。
+struct Bytes: Hashable, Sendable {
+  let data: Data
+}
+
 /// 会話の印。回の番号は、これと組にして使う。
 struct TalkKey: Hashable, Sendable {
   let text: String

@@ -43,16 +43,31 @@ struct MainView: View {
 
   @ViewBuilder private func content(_ model: Model) -> some View {
     if let pane = model.pane {
-      VStack(spacing: 0) {
-        ChatView(store: store, pane: pane)
-        InputBar(store: store, pane: pane)
+      switch pane.face {
+      case .agent:
+        VStack(spacing: 0) {
+          ChatView(store: store, pane: pane)
+          InputBar(store: store, pane: pane)
+        }
+      case .term(let size):
+        TermView(store: store, size: size)
       }
+    } else if model.link != .online {
+      VStack(alignment: .leading, spacing: 8) {
+        Text("Mac とつながっていません").font(.bold14)
+        Text("Mac と iPhone の Tailscale が入か、確かめます。").foregroundStyle(Ink.mid)
+        Text("Tailscale の決まり（ACL）で、iPhone から Mac の 47160 番が通ることも要ります。")
+          .foregroundStyle(Ink.mid)
+      }
+      .padding(16).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     } else {
       VStack(alignment: .leading, spacing: 8) {
-        Text("動いている claude がありません").font(.bold14)
+        Text("動いている claude も端末もありません").font(.bold14)
         Text("Mac のターミナルで、次のように始めます。").foregroundStyle(Ink.mid)
-        Text("$ divterm-next claude").padding(.horizontal, 8).padding(.vertical, 6)
-          .background(Ink.floor, in: RoundedRectangle(cornerRadius: 4))
+        Text("$ divterm-next claude\n$ divterm-next shell").padding(.horizontal, 8).padding(
+          .vertical, 6
+        )
+        .background(Ink.floor, in: RoundedRectangle(cornerRadius: 4))
       }
       .padding(16).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }

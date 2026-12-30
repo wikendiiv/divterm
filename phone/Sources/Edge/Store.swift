@@ -6,16 +6,19 @@ import Security
 @MainActor @Observable final class Store {
   private(set) var model = Model.start
   private var net: Net?
+  let screen = TermScreen()
 
   func start() {
     #if DEBUG
       // シミュレーターで、画面を触らずに確かめるための口
       let given = ProcessInfo.processInfo.environment
+      screen.onKeys = { [weak self] bytes in self?.key(bytes) }
       if let link = given["DIVTERM_PAIR"], pair(link: link) {
         if let show = given["DIVTERM_SHOW"] { Task { await self.show(show) } }
         return
       }
     #endif
+    screen.onKeys = { [weak self] bytes in self?.key(bytes) }
     if let pairing = Keys.load() { connect(pairing) }
   }
 
@@ -55,12 +58,19 @@ import Security
     for effect in effects {
       switch effect {
       case .watch(let pane): net?.send(Wire.watch(pane))
+      case .draw(let draw): screen.draw(draw)
       }
     }
   }
 
   func send(_ line: String) {
     net?.send(line)
+  }
+
+  /// 今見ている端末に打つ。見るだけの時は、送らない。
+  func key(_ bytes: Bytes) {
+    guard model.grant != .read, case .pane(let pane) = model.current else { return }
+    net?.send(Wire.key(pane, bytes))
   }
 
   private func connect(_ pairing: Pairing) {

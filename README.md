@@ -23,7 +23,7 @@ Mac で [Claude Code](https://code.claude.com/docs) を何枚も並べて動か�
 | `Proofs` | 決まりの証明（Lean 4）。例：「許す」が通るのは、印の付いた iPhone だけ |
 | `tools` | コードの形を見る lint と、git のフック |
 
-まだないもの：Mac のアプリ（分割・タブ）、シェルと `nvim` の画面、通知、再起動の後の復元。
+まだないもの：Mac のアプリ（分割・タブ）、通知、再起動の後の復元。
 
 ## 使う
 
@@ -35,9 +35,12 @@ cargo build --release
 phone/install                          # つないだ iPhone に入れる
 target/release/divterm-next pair       # QR が出る。iPhone のカメラで読む
 target/release/divterm-next claude     # iPhone から見える claude を始める
+target/release/divterm-next shell      # iPhone から見える端末を始める（nvim なら shell nvim）
 ```
 
 - `pair` に `--can-allow` を付けると、その iPhone から「許可」も押せます。付けなければ、断ることだけができます。
+- `shell` で始めた端末は、PC の窓を閉じても中が続きます。`list` で名前を見て、`attach <名前>` で戻ります。
+- Tailscale の決まり（ACL）を絞っている時は、iPhone から Mac の `tcp:47160` を通します。
 - 無料の Apple ID で入れたアプリは、7 日で開かなくなります。`phone/install` をもう 1 度走らせると、続きが使えます。
 - 確かめる時は `tools/lint.py --deep`（形・clippy・証明）。
 

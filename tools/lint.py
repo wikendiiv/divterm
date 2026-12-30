@@ -21,7 +21,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SKIPPED = {".git", ".lake", "target", ".build", "vendor", "node_modules"}
+SKIPPED = {".git", ".lake", "target", ".build", "build", "vendor", "node_modules"}
 RUST_RAW = r"\b(?:[ui](?:8|16|32|64|128|size)|f32|f64|char|str|String)\b"
 SWIFT_RAW = r"\b(?:U?Int(?:8|16|32|64)?|Double|Float|CGFloat|String|Character)\b"
 MOST_OPTIONS = 2

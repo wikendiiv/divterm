@@ -52,6 +52,19 @@ enum Wire {
     return line(["answer": ["pane": pane.number, "answer": answer]])
   }
 
+  static func key(_ pane: PaneID, _ bytes: Bytes) -> String {
+    line(["key": ["pane": pane.number, "data": bytes.data.base64EncodedString()]])
+  }
+
+  private static func size(_ value: Any?) -> TermSize? {
+    guard let pair = value as? [NSNumber], pair.count == 2 else { return nil }
+    return TermSize(cols: pair[0].intValue, rows: pair[1].intValue)
+  }
+
+  private static func bytes(_ value: Any?) -> Bytes? {
+    (value as? String).flatMap { Data(base64Encoded: $0) }.map(Bytes.init)
+  }
+
   static func events(_ text: String) -> [Event] {
     guard let value = json(text) as? Dict else { return [] }
     if let hello = value["hello"] as? Dict {
@@ -65,6 +78,22 @@ enum Wire {
       let items = (chat["items"] as? [Dict] ?? []).compactMap(item)
       let ending = (chat["tail"] as? Dict).flatMap(tail).map(Ending.known) ?? .unknown
       return [.chat(PaneID(number: pane), whole, items, ending)]
+    }
+    if let screen = value["screen"] as? Dict, let pane = number(screen["pane"]),
+      let size = size(screen["size"])
+    {
+      let past = bytes(screen["data"]) ?? Bytes(data: Data())
+      return [.screen(PaneID(number: pane), size, past)]
+    }
+    if let out = value["out"] as? Dict, let pane = number(out["pane"]),
+      let data = bytes(out["data"])
+    {
+      return [.output(PaneID(number: pane), data)]
+    }
+    if let sized = value["size"] as? Dict, let pane = number(sized["pane"]),
+      let size = size(sized["size"])
+    {
+      return [.sized(PaneID(number: pane), size)]
     }
     if let usage = value["usage"] as? Dict {
       return [.usage(self.usage(usage))]
@@ -113,7 +142,8 @@ enum Wire {
     return Pane(
       id: PaneID(number: id), space: label(value["space"]), tab: label(value["tab"]),
       label: label(value["label"]), status: status(value["status"] as? String),
-      asks: (value["asks"] as? [Dict] ?? []).compactMap(ask))
+      asks: (value["asks"] as? [Dict] ?? []).compactMap(ask),
+      face: size(value["size"]).map(Face.term) ?? .agent)
   }
 
   private static func ask(_ value: Dict) -> Ask? {

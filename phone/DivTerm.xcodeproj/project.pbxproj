@@ -6,6 +6,10 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		D10000000000000000000020 /* SwiftTerm in Frameworks */ = {isa = PBXBuildFile; productRef = D10000000000000000000021 /* SwiftTerm */; };
+/* End PBXBuildFile section */
+
 /* Begin PBXFileReference section */
 		D10000000000000000000001 /* DivTerm.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = DivTerm.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		D10000000000000000000002 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
@@ -24,6 +28,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				D10000000000000000000020 /* SwiftTerm in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -66,6 +71,9 @@
 				D10000000000000000000003 /* Sources */,
 			);
 			name = DivTerm;
+			packageProductDependencies = (
+				D10000000000000000000021 /* SwiftTerm */,
+			);
 			productName = DivTerm;
 			productReference = D10000000000000000000001 /* DivTerm.app */;
 			productType = "com.apple.product-type.application";
@@ -87,6 +95,9 @@
 				Base,
 			);
 			mainGroup = D10000000000000000000005;
+			packageReferences = (
+				D10000000000000000000022 /* XCRemoteSwiftPackageReference "SwiftTerm" */,
+			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = D10000000000000000000006 /* Products */;
 			projectDirPath = "";
@@ -116,6 +127,25 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		D10000000000000000000022 /* XCRemoteSwiftPackageReference "SwiftTerm" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/migueldeicaza/SwiftTerm";
+			requirement = {
+				kind = exactVersion;
+				version = 1.10.1;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		D10000000000000000000021 /* SwiftTerm */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = D10000000000000000000022 /* XCRemoteSwiftPackageReference "SwiftTerm" */;
+			productName = SwiftTerm;
+		};
+/* End XCSwiftPackageProductDependency section */
 
 /* Begin XCBuildConfiguration section */
 		D1000000000000000000000D /* Debug */ = {

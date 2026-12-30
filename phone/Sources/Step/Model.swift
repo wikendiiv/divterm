@@ -40,6 +40,20 @@ struct Ask: Hashable, Sendable, Identifiable {
   let allowable: Allowable
 }
 
+/// ペインの中身。`claude` の会話か、端末か。
+enum Face: Hashable, Sendable {
+  case agent
+  case term(TermSize)
+}
+
+/// 端末に描くこと。
+enum Draw: Hashable, Sendable {
+  /// 消して、これまでの出力を流し直す。
+  case fresh(TermSize, Bytes)
+  case more(Bytes)
+  case sized(TermSize)
+}
+
 struct Pane: Hashable, Sendable, Identifiable {
   let id: PaneID
   let space: Label
@@ -47,6 +61,7 @@ struct Pane: Hashable, Sendable, Identifiable {
   let label: Label
   let status: Status
   let asks: [Ask]
+  let face: Face
 }
 
 enum DiffLine: Hashable, Sendable {
@@ -169,6 +184,9 @@ enum Event: Sendable {
   case chat(PaneID, Whole, [Item], Ending)
   case usage(Usage)
   case vitals(Vitals)
+  case screen(PaneID, TermSize, Bytes)
+  case output(PaneID, Bytes)
+  case sized(PaneID, TermSize)
   case opened(PaneID)
   case toggledDrawer
   case closedDrawer
@@ -177,6 +195,7 @@ enum Event: Sendable {
 
 enum Effect: Hashable, Sendable {
   case watch(PaneID)
+  case draw(Draw)
 }
 
 extension Status {
@@ -262,6 +281,12 @@ func reduce(_ model: Model, _ event: Event) -> (Model, [Effect]) {
     return (model.with(usage: usage), [])
   case .vitals(let vitals):
     return (model.with(vitals: vitals), [])
+  case .screen(let pane, let size, let bytes):
+    return (model, model.current == .pane(pane) ? [.draw(.fresh(size, bytes))] : [])
+  case .output(let pane, let bytes):
+    return (model, model.current == .pane(pane) ? [.draw(.more(bytes))] : [])
+  case .sized(let pane, let size):
+    return (model, model.current == .pane(pane) ? [.draw(.sized(size))] : [])
   case .opened(let pane):
     if model.current == .pane(pane) { return (model.with(drawer: .closed), []) }
     return (model.with(current: .pane(pane), chat: .empty, drawer: .closed), [.watch(pane)])
