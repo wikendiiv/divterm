@@ -263,6 +263,7 @@ extension Keymap {
   }
 
   /// 押したキーの行き先を決める。`strokes` は、同じ 1 回の押し方の、読み方の候補。
+  /// 証明：Keymap.vim_keys_pass、Keymap.lead_never_leaks、Keymap.lead_ends
   func resolve(_ strokes: [KeyStroke], in mode: Mode, after lead: KeyStroke?) -> Resolution {
     let passed: Set<KeyStroke> =
       switch mode {
