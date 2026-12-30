@@ -14,6 +14,9 @@ enum Action: Hashable, Sendable {
   case closeTab, toggleZoom
   case increaseFontSize, decreaseFontSize, resetFontSize
   case newWorktree
+  /// 画面と、さかのぼれる分を消す。
+  case clearPane
+  case renameSpace
   /// 決まった文字を、中のプログラムに送る。
   case sendText(Label)
   /// プラグインの操作（`plugin:hd.github.toggle`）。
@@ -149,6 +152,9 @@ private func named(_ name: Label) -> Action? {
     (Label(text: "increase_font_size"), .increaseFontSize),
     (Label(text: "decrease_font_size"), .decreaseFontSize),
     (Label(text: "reset_font_size"), .resetFontSize), (Label(text: "new_worktree"), .newWorktree),
+    (Label(text: "clear_pane"), .clearPane), (Label(text: "clear_screen"), .clearPane),
+    (Label(text: "rename_space"), .renameSpace),
+    (Label(text: "rename_workspace"), .renameSpace),
   ]
   if let found = plain.first(where: { $0.0 == name }) { return found.1 }
   let parts = name.text.split(separator: ":", maxSplits: 1).map { Label(text: "\($0)") }
@@ -223,6 +229,8 @@ extension Keymap {
         (Label(text: "ctrl+b>shift+g"), .newWorktree), (Label(text: "ctrl+b>b"), .toggleSidebar),
         (Label(text: "super+alt+b"), .toggleSidebar),
         (Label(text: "super+shift+,"), .reloadConfig),
+        (Label(text: "super+k"), .clearPane), (Label(text: "super+alt+r"), .renameSpace),
+        (Label(text: "ctrl+b>shift+w"), .renameSpace),
         (Label(text: "ctrl+b>shift+r"), .reloadConfig),
         // 行頭まで消す（Ctrl+U）、単語単位の移動（Esc b・Esc f）
         (Label(text: "super+backspace"), .sendText(Label(text: "\u{15}"))),

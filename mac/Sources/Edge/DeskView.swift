@@ -65,7 +65,8 @@ struct SidebarView: View {
               store.handle(.pickedSpace(space.id))
             } label: {
               HStack(spacing: 6) {
-                Text("Space \(space.name.text)").font(.bold13)
+                spaceMark(space)
+                Text(space.title.text).font(.bold13)
                   .foregroundStyle(isFront ? Ink.blue : Ink.mid)
                 // 道具が付けた印（`gh` など）
                 let marks = (store.marks.spaces[space.id] ?? [:]).sorted {
@@ -77,6 +78,12 @@ struct SidebarView: View {
               }
             }
             .buttonStyle(.plain).padding(.horizontal, 8).padding(.top, 8)
+            if store.renaming == space.id {
+              RenameField(store: store, space: space)
+            } else if let git = store.gits[space.id] {
+              Text(git.text).font(.small11).foregroundStyle(Ink.dim).lineLimit(1)
+                .padding(.horizontal, 14)
+            }
             ForEach(space.tabs) { tab in
               ForEach(tab.tree.leaves, id: \.self) { name in
                 row(space: space, tab: tab, name: name, isFront: isFront)
@@ -85,7 +92,7 @@ struct SidebarView: View {
           }
         }
       }
-      Button("＋ Space") { store.handle(.newSpace) }
+      Button("＋ Space") { store.openSpace() }
         .buttonStyle(.plain).foregroundStyle(Ink.dim).padding(8)
     }
     .frame(width: store.sidebarWidth).background(Ink.board)
@@ -103,6 +110,13 @@ struct SidebarView: View {
     case .idle: Text("○").foregroundStyle(Ink.dim)
     case .none: EmptyView()
     }
+  }
+
+  /// Space の中で、一番急ぐ状態。
+  @ViewBuilder private func spaceMark(_ space: Space) -> some View {
+    let works = space.panes.compactMap { store.board.works[$0] }
+    let urgent = works.first { $0 == .waiting } ?? works.first { $0 == .working } ?? works.first
+    mark(urgent)
   }
 
   private func row(space: Space, tab: Tab, name: PaneName, isFront: Bool) -> some View {
@@ -156,13 +170,40 @@ struct TabBarView: View {
   }
 }
 
-/// 横の一覧の右の境目。引くと、幅が変わる。
+/// Space の名前を打つ欄。Enter で決め、Esc でやめる。空にすると、番号に戻る。
+private struct RenameField: View {
+  let store: Store
+  let space: Space
+  @State private var text = ""
+  @FocusState private var isTyping: Bool
+
+  var body: some View {
+    TextField("Space の名前", text: $text)
+      .textFieldStyle(.plain).font(.small11).focused($isTyping)
+      .padding(.horizontal, 6).padding(.vertical, 3)
+      .background(Ink.floor, in: RoundedRectangle(cornerRadius: 4))
+      .padding(.horizontal, 10)
+      .onAppear {
+        text = space.name.text.allSatisfy(\.isNumber) ? "" : space.name.text
+        isTyping = true
+      }
+      .onSubmit {
+        store.handle(
+          .renamedSpace(space.id, Label(text: text.trimmingCharacters(in: .whitespaces))))
+        store.renaming = nil
+      }
+      .onExitCommand { store.renaming = nil }
+  }
+}
+
+/// 横の一覧の右の境目。引くと、幅が変わる。二度押すと、始めの幅に戻る。
 private struct SidebarEdge: View {
   let store: Store
   @State private var from: Double?
 
   var body: some View {
     Color.clear.frame(width: 7).contentShape(Rectangle())
+      .onTapGesture(count: 2) { store.resetSidebar() }
       .onHover { isOver in
         if isOver { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
       }

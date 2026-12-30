@@ -197,6 +197,8 @@ enum DeskEvent: Sendable {
   /// どの Space のタブでも、前に出す。
   case shownTab(TabID)
   case renamedTab(TabID, Label?)
+  /// Space に名前を付ける。空なら、番号に戻す。
+  case renamedSpace(SpaceID, Label)
   /// 動かす前の並びで、この位置の前に置く。
   case movedTab(TabID, Slot)
   case closed(PaneName)
@@ -232,6 +234,11 @@ extension Space {
   }
 
   var panes: [PaneName] { tabs.flatMap(\.tree.leaves) }
+
+  /// 画面に出す名前。番号だけなら「Space 1」。
+  var title: Label {
+    name.text.allSatisfy(\.isNumber) ? Label(text: "Space \(name.text)") : name
+  }
 
   fileprivate func with(tabs: [Tab], front: Front) -> Space {
     Space(id: id, name: name, tabs: tabs, front: front, folder: folder)
@@ -362,6 +369,13 @@ func reduce(_ desk: Desk, _ event: DeskEvent) -> (Desk, [DeskEffect]) {
         }, front: each.front)
     }
     return (desk.with(spaces: renamed), [])
+  case .renamedSpace(let id, let label):
+    let kept = desk.spaces.first { $0.id == id }
+    let name = label.text.isEmpty ? Label(text: "\(id.number)") : label
+    let renamed = kept.map {
+      Space(id: $0.id, name: name, tabs: $0.tabs, front: $0.front, folder: $0.folder)
+    }
+    return (renamed.map(desk.replacing) ?? desk, [])
   case .movedTab(let id, let slot):
     return (desk.with(spaces: desk.spaces.map { $0.moving(id, to: slot) }), [])
   case .closed(let name):

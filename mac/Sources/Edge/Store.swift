@@ -24,11 +24,11 @@ import Observation
   private static let widthKey = "sidebarWidth"
   private static func keptWidth() -> Double {
     let kept = UserDefaults.standard.double(forKey: widthKey)
-    return kept == 0 ? 190 : min(max(kept, 120), 480)
+    return kept == 0 ? 190 : min(max(kept, 90), 580)
   }
 
   func resizeSidebar(to width: Double) {
-    sidebarWidth = min(max(width, 120), 480)
+    sidebarWidth = min(max(width, 90), 580)
     UserDefaults.standard.set(sidebarWidth, forKey: Self.widthKey)
   }
   private(set) var marks = Marks.empty
@@ -49,6 +49,40 @@ import Observation
   private(set) var loginPath: String?
   /// 打つ先のペインだけを、タブいっぱいに見せる。
   private(set) var isZoomed = false
+  /// 名前を替えている Space。替えていなければ nil。
+  var renaming: SpaceID?
+  /// Space ごとの、ブランチと変更の数（`main ±3`）。横の一覧に出す。
+  private(set) var gits: [SpaceID: Label] = [:]
+
+  /// 横の一覧の幅を、始めの値に戻す。
+  func resetSidebar() { resizeSidebar(to: 190) }
+
+  /// Space ごとに、前のペインのフォルダのブランチと、変更の数を調べる。
+  func watchGit() {
+    Task { @MainActor in
+      while true {
+        let folders = desk.spaces.compactMap { space -> (SpaceID, String)? in
+          let pane = space.tab?.focus ?? space.panes.first
+          return pane.flatMap(Self.folder(of:)).map { (space.id, $0) }
+        }
+        let found = await Task.detached { folders.map { ($0.0, Self.git(in: $0.1)) } }.value
+        gits = Dictionary(found.compactMap { id, text in text.map { (id, Label(text: $0)) } }) {
+          first, _ in first
+        }
+        try? await Task.sleep(for: .seconds(5))
+      }
+    }
+  }
+
+  private nonisolated static func git(in folder: String) -> String? {
+    let git = URL(fileURLWithPath: "/usr/bin/git")
+    let branch = run(git, ["-C", folder, "rev-parse", "--abbrev-ref", "HEAD"])
+    guard branch.status == 0 else { return nil }
+    let changed = run(git, ["-C", folder, "status", "--porcelain"]).out
+      .split(whereSeparator: \.isNewline).count
+    let name = branch.out.trimmingCharacters(in: .whitespacesAndNewlines)
+    return changed == 0 ? name : "\(name) ±\(changed)"
+  }
   private var fontSize: CGFloat = 13
   /// 作業ツリーを置く所（設定の `worktree-directory`）。
   private(set) var worktrees: Label?
@@ -104,9 +138,12 @@ import Observation
       }
     }
     adopt(Array(alive))
+    // 何もなければ、1 枚開いて始める
+    if desk.panes.isEmpty, let name = fresh() { handle(.newTab(name)) }
     if let focus = desk.tab?.focus { focusSoon(focus) }
     watchStatus()
     watchLayout()
+    watchGit()
     let shell = ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
     Task.detached {
       let said = Self.run(URL(fileURLWithPath: shell), ["-l", "-c", "printf %s \"$PATH\""])
@@ -432,6 +469,12 @@ import Observation
     }
   }
 
+  /// 新しい Space を作り、1 枚開く。空の Space は作らない。
+  func openSpace() {
+    handle(.newSpace)
+    if let name = fresh() { handle(.newTab(name)) }
+  }
+
   func openForPhone(isSpace: Bool, near: String?) {
     if let near = near.flatMap(PaneName.init(text:)), desk.panes.contains(near) {
       handle(.shownPane(near))
@@ -465,7 +508,7 @@ import Observation
       if case .failure(let refusal) = runDeed(name, url: nil, from: nil) {
         notify(Label(text: refusal.message))
       }
-    case .newSpace: handle(.newSpace)
+    case .newSpace: openSpace()
     case .nextSpace: handle(.stepSpace(.next))
     case .previousSpace: handle(.stepSpace(.previous))
     case .spaceAt(let at): handle(.spaceAt(at))
@@ -481,6 +524,11 @@ import Observation
     case .decreaseFontSize: resize(font: max(fontSize - 1, 6))
     case .resetFontSize: resize(font: 13)
     case .newWorktree: newWorktree()
+    case .clearPane:
+      // 手元の画面とさかのぼれる分を消し、中のプログラムに描き直させる（Ctrl+L）
+      focused?.view.feed(text: "\u{1b}[3J\u{1b}[H\u{1b}[2J")
+      focused?.type("\u{0c}")
+    case .renameSpace: renaming = desk.space?.id
     case .sendText(let text):
       if let focus = desk.tab?.focus { sessions[focus]?.type(text.text) }
     }
@@ -540,7 +588,7 @@ import Observation
       space.tabs.enumerated().flatMap { at, tab in
         tab.tree.leaves.map { pane in
           [
-            "pane": pane.text, "space": "Space \(space.name.text)",
+            "pane": pane.text, "space": space.title.text,
             "tab": "\(at + 1) \(title(of: tab).text)",
           ]
         }
