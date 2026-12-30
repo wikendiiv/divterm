@@ -576,7 +576,8 @@ import Observation
   private func spawn(_ name: PaneName, near: String?) {
     let cli = Self.cli
     let home = Self.home
-    let launch = launches.removeValue(forKey: name)
+    // 控えがあれば、再起動の後。プラグインのペインを、同じ入口で開き直す
+    let launch = launches.removeValue(forKey: name) ?? relaunches()[name.text].flatMap(launch)
     // herdr の道具に見せるものは、設定で頼まれた時だけ渡す。親から来た分は、いつも消す
     let space = desk.spaces.first { $0.panes.contains(name) }
     // 作業ツリーの Space の 1 枚目は、そのフォルダで始める。ほかは、今いたフォルダ

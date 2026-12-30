@@ -12,6 +12,14 @@ struct Opening {
   var entry = ""
 }
 
+/// プラグインのペインを、Mac の再起動の後に、同じ入口で開き直すための控え。
+struct Relaunch: Codable {
+  let plugin: String
+  let entry: String
+  let cwd: String?
+  let env: [String: String]
+}
+
 /// 新しいペインで動かすもの。
 struct Launch {
   let command: [String]
@@ -237,15 +245,46 @@ extension Store {
       let axis: Axis = params["direction"] as? String == "down" ? .stack : .side
       event = .openedSplit(target, axis, name, attention)
     }
-    let cwd = (params["cwd"] as? String).map { URL(fileURLWithPath: $0) }
-    launches[name] = Launch(
-      command: entry.command.map(\.text), cwd: cwd ?? URL(fileURLWithPath: plugin.root.text),
-      env: toolEnv(space: nil, tab: nil, pane: nil).merging(extra) { $1 }.merging(
-        pluginEnv(plugin, deed: nil, url: nil, context: [:])
-      ) { $1 })
+    let relaunch = Relaunch(
+      plugin: pluginID, entry: entryID, cwd: params["cwd"] as? String, env: extra)
+    launches[name] = launch(relaunch)
+    remember(name, relaunch)
     openings[name] = Opening(guest: opening.guest, id: opening.id, plugin: pluginID, entry: entryID)
     handle(event)
     return nil
+  }
+
+  /// 控えから、動かすものを作る。プラグインや入口がなくなっていれば、nil（ふつうのシェルで戻る）。
+  func launch(_ relaunch: Relaunch) -> Launch? {
+    guard manners.compat == .on,
+      let plugin = manners.plugins.first(where: { $0.id.text == relaunch.plugin }),
+      let entry = plugin.entries.first(where: { $0.id.text == relaunch.entry })
+    else { return nil }
+    return Launch(
+      command: entry.command.map(\.text),
+      cwd: URL(fileURLWithPath: relaunch.cwd ?? plugin.root.text),
+      env: toolEnv(space: nil, tab: nil, pane: nil).merging(relaunch.env) { $1 }.merging(
+        pluginEnv(plugin, deed: nil, url: nil, context: [:])
+      ) { $1 })
+  }
+
+  private static var relaunchFile: URL { state.appendingPathComponent("plugin-panes.json") }
+
+  /// 控えを読む。もうないペインの分は、捨てる。
+  func relaunches() -> [String: Relaunch] {
+    let read = try? JSONDecoder().decode(
+      [String: Relaunch].self, from: Data(contentsOf: Self.relaunchFile))
+    let names = Set(desk.panes.map(\.text))
+    return (read ?? [:]).filter { names.contains($0.key) }
+  }
+
+  private func remember(_ name: PaneName, _ relaunch: Relaunch) {
+    let all = relaunches().merging([name.text: relaunch]) { $1 }
+    if let data = try? JSONEncoder().encode(all) {
+      try? data.write(to: Self.relaunchFile, options: [.atomic])
+      try? FileManager.default.setAttributes(
+        [.posixPermissions: 0o600], ofItemAtPath: Self.relaunchFile.path)
+    }
   }
 
   /// ペインを開く頼みに、答える。
