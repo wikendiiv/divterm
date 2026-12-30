@@ -191,6 +191,7 @@ struct DeskView: View {
           Text(store.board.phones.text).foregroundStyle(Ink.mid)
           Text("ペイン \(desk.panes.count)").foregroundStyle(Ink.dim)
           Text(store.trouble).foregroundStyle(Ink.peach)
+          Text(store.stale.text).foregroundStyle(Ink.red)
           Text(store.notice.text).foregroundStyle(Ink.green)
           Spacer()
         }

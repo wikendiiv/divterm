@@ -17,6 +17,8 @@ import Observation
   private(set) var marks = Marks.empty
   private(set) var manners = Manners.usual
   private(set) var notice = Label(text: "")
+  /// 動いているサーバーが、古い版の時の知らせ。
+  private(set) var stale = Label(text: "")
   /// タブの行の右端に出す文。
   var status = Label(text: "")
   /// プラグインのペインで動かすもの。開く時に、1 度だけ使う。
@@ -442,12 +444,17 @@ import Observation
       socket: socket,
       onLine: { [weak self] value in
         let heard = Self.heard(value)
+        let isOld = (value["hello"] as? [String: Any]).map { $0["tools"] == nil }
         let ask = (value["ask"] as? [String: Any]).flatMap {
           try? JSONSerialization.data(withJSONObject: $0)
         }
         Task { @MainActor in
           guard let self else { return }
           self.board = heard(self.board)
+          if let isOld {
+            self.stale = Label(
+              text: isOld ? "サーバーが古い版です。pkill -f 'divterm-next serve' で、新しい版に替わります" : "")
+          }
           let asked = ask.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
           if let asked { self.asked(asked) }
         }

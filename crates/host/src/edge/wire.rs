@@ -389,7 +389,8 @@ pub fn to_phone(note: &Note) -> String {
             request.text()
         ),
         Note::Hello(grant) => {
-            json!({"hello": {"grant": grant_word(*grant), "form": 1}}).to_string()
+            // `tools`：herdr の道具の頼みを、PC のアプリへ回せる版
+            json!({"hello": {"grant": grant_word(*grant), "form": 1, "tools": 1}}).to_string()
         }
         Note::Panes(rows, screens) => {
             let all = rows.iter().map(row).chain(screens.iter().map(screen_row));
