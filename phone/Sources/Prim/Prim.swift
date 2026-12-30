@@ -1,0 +1,70 @@
+import Foundation
+
+/// 生の型を、意味のある型に包む所。
+
+struct PaneID: Hashable, Sendable {
+  let number: UInt64
+}
+
+/// 画面に出す文。
+struct Label: Hashable, Sendable {
+  let text: String
+  static let empty = Label(text: "")
+}
+
+/// 会話の印。回の番号は、これと組にして使う。
+struct TalkKey: Hashable, Sendable {
+  let text: String
+}
+
+struct TurnNumber: Hashable, Sendable {
+  let number: UInt64
+}
+
+struct AskID: Hashable, Sendable {
+  let text: String
+}
+
+struct SayID: Hashable, Sendable {
+  let text: String
+
+  static func fresh() -> SayID {
+    SayID(text: UUID().uuidString.lowercased())
+  }
+}
+
+/// 0〜100。
+struct Percent: Hashable, Sendable {
+  let value: Int
+
+  init?(_ raw: Int) {
+    guard (0...100).contains(raw) else { return nil }
+    value = raw
+  }
+}
+
+/// 1970 年からのミリ秒。
+struct Moment: Hashable, Sendable {
+  let millis: Int64
+}
+
+/// つなぐ相手と合言葉。QR の `divterm://<番地>:<口>/<合言葉>` から作る。
+struct Pairing: Hashable, Sendable {
+  let host: String
+  let port: UInt16
+  let token: String
+
+  init?(link: String) {
+    guard let url = URL(string: link.trimmingCharacters(in: .whitespacesAndNewlines)),
+      url.scheme == "divterm", let host = url.host, let port = url.port,
+      let port = UInt16(exactly: port)
+    else { return nil }
+    let token = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+    guard token.count == 64, token.allSatisfy(\.isHexDigit) else { return nil }
+    self.host = host
+    self.port = port
+    self.token = token
+  }
+
+  var link: String { "divterm://\(host):\(port)/\(token)" }
+}

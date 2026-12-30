@@ -1,0 +1,138 @@
+import SwiftUI
+
+struct RootView: View {
+  let store: Store
+
+  var body: some View {
+    Group {
+      if store.model.link == .unpaired {
+        PairView(store: store)
+      } else {
+        MainView(store: store)
+      }
+    }
+    .font(.body14).foregroundStyle(Ink.text).background(Ink.ground)
+  }
+}
+
+struct MainView: View {
+  let store: Store
+
+  var body: some View {
+    let model = store.model
+    VStack(spacing: 0) {
+      HeaderView(store: store)
+      if model.link != .online {
+        Text(model.link == .connecting ? "Mac につないでいます…" : "Mac とつながりません。つなぎ直しています…")
+          .font(.small12).foregroundStyle(Ink.peach)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding(.horizontal, 10).padding(.vertical, 4).background(Ink.floor)
+      }
+      ZStack(alignment: .leading) {
+        content(model).opacity(model.link == .online ? 1 : 0.5)
+        if case .open(let pick) = model.drawer {
+          Ink.floor.opacity(0.62).onTapGesture { store.handle(.closedDrawer) }
+          DrawerView(store: store, pick: pick).transition(.move(edge: .leading))
+        }
+      }
+      .clipped()
+      .animation(.easeInOut(duration: 0.22), value: model.drawer)
+      FooterView(usage: model.usage)
+    }
+  }
+
+  @ViewBuilder private func content(_ model: Model) -> some View {
+    if let pane = model.pane {
+      VStack(spacing: 0) {
+        ChatView(store: store, pane: pane)
+        InputBar(store: store, pane: pane)
+      }
+    } else {
+      VStack(alignment: .leading, spacing: 8) {
+        Text("動いている claude がありません").font(.bold14)
+        Text("Mac のターミナルで、次のように始めます。").foregroundStyle(Ink.mid)
+        Text("$ divterm-next claude").padding(.horizontal, 8).padding(.vertical, 6)
+          .background(Ink.floor, in: RoundedRectangle(cornerRadius: 4))
+      }
+      .padding(16).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+  }
+}
+
+struct HeaderView: View {
+  let store: Store
+
+  var body: some View {
+    let model = store.model
+    let isOpen = model.drawer != .closed
+    let pane = model.pane
+    let same = model.siblings
+    let at = same.firstIndex { $0.id == pane?.id }
+    HStack(spacing: 6) {
+      SquareButton(
+        text: isOpen ? "×" : "≡", color: isOpen ? Ink.ground : Ink.text,
+        fill: isOpen ? Ink.blue : Ink.face, border: isOpen ? Ink.blue : Ink.edge
+      ) { store.handle(.toggledDrawer) }
+      .accessibilityLabel(isOpen ? "切替画面を閉じる" : "切替画面を開く")
+      VStack(alignment: .leading, spacing: 0) {
+        Text(isOpen ? "切替" : pane.map { "\($0.space.text) › \($0.tab.text)" } ?? "DivTerm")
+          .font(.bold14)
+        if let pane {
+          let place = "\(pane.space.text) › \(pane.tab.text) › \((at ?? 0) + 1)"
+          let state =
+            pane.status == .idle
+            ? pane.label.text : "\(pane.status.mark) \(pane.label.text) · \(pane.status.word)"
+          Text(isOpen ? "いま \(place)" : state)
+            .foregroundStyle(isOpen ? Ink.dim : pane.status.color)
+        }
+      }
+      .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+      if !isOpen, let at, !same.isEmpty {
+        HStack(spacing: 2) {
+          SquareButton(text: "◂", isOff: at == 0) { store.handle(.opened(same[at - 1].id)) }
+            .accessibilityLabel("同じタブの前のペイン")
+          Text("\(at + 1)/\(same.count)").foregroundStyle(Ink.mid).frame(minWidth: 28)
+          SquareButton(text: "▸", isOff: at >= same.count - 1) {
+            store.handle(.opened(same[at + 1].id))
+          }
+          .accessibilityLabel("同じタブの次のペイン")
+        }
+      }
+    }
+    .padding(4).frame(height: 52).background(Ink.board, ignoresSafeAreaEdges: .top)
+    .overlay(alignment: .bottom) { Ink.face.frame(height: 1) }
+  }
+}
+
+struct FooterView: View {
+  let usage: Usage
+
+  var body: some View {
+    HStack(spacing: 12) {
+      if case .known(let five, let week) = usage {
+        HStack(spacing: 0) {
+          Text("C").fontWeight(.bold).foregroundStyle(Ink.peach)
+          Text(" \(five.used.value)%·\(week.used.value)%")
+          if case .at(let moment) = five.reset {
+            TimelineView(.periodic(from: .now, by: 30)) { time in
+              Text(" ↻\(Self.left(moment, now: time.date))").foregroundStyle(Ink.dim)
+            }
+          }
+        }
+      } else {
+        Text("C").fontWeight(.bold).foregroundStyle(Ink.peach)
+        Text("—").foregroundStyle(Ink.dim)
+      }
+      Spacer()
+    }
+    .font(.small12).lineLimit(1).padding(.horizontal, 10)
+    .frame(height: 24).background(Ink.floor, ignoresSafeAreaEdges: .bottom)
+  }
+
+  /// 戻るまでの「時:分」。
+  static func left(_ moment: Moment, now: Date) -> String {
+    let seconds = max(0, Double(moment.millis) / 1000 - now.timeIntervalSince1970)
+    let minutes = Int(seconds / 60)
+    return String(format: "%d:%02d", minutes / 60, minutes % 60)
+  }
+}

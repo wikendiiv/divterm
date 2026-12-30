@@ -17,23 +17,29 @@ Mac で [Claude Code](https://code.claude.com/docs) を何枚も並べて動か�
 
 | 場所 | 中身 |
 |---|---|
-| `crates/core` | 決まりだけの部分（Rust）。通信も時計も触らない |
-| `Proofs` | その決まりの証明（Lean 4） |
-| `phone` | iPhone アプリ（SwiftUI）。今は見た目の決まりだけ |
+| `crates/host` | Mac 側の小さなサーバー `divterm-next`。`claude` のプラグインと iPhone をつなぐ |
+| `phone` | iPhone アプリ（SwiftUI）。一覧・会話・送信・中断・確認への答え |
+| `crates/core` | 決まりだけの部分の見本（Rust） |
+| `Proofs` | 決まりの証明（Lean 4）。例：「許す」が通るのは、印の付いた iPhone だけ |
 | `tools` | コードの形を見る lint と、git のフック |
 
-## 組み立てる
+まだないもの：Mac のアプリ（分割・タブ）、シェルと `nvim` の画面、通知、再起動の後の復元。
 
-要るもの：Apple silicon の Mac、[rustup](https://rustup.rs)、[elan](https://github.com/leanprover/elan)。iPhone に入れるには、Xcode と Apple ID（無料でよい）。
+## 使う
+
+要るもの：Apple silicon の Mac、[rustup](https://rustup.rs)、[elan](https://github.com/leanprover/elan)、Xcode、Apple ID（無料でよい）、Mac と iPhone の両方に Tailscale。
 
 ```sh
 git config core.hooksPath tools/git-hooks
-cargo build
-lake build
-tools/lint.py --deep   # 形・clippy・証明をまとめて見る
+cargo build --release
+phone/install                          # つないだ iPhone に入れる
+target/release/divterm-next pair       # QR が出る。iPhone のカメラで読む
+target/release/divterm-next claude     # iPhone から見える claude を始める
 ```
 
-無料の Apple ID で iPhone に入れたアプリは、7 日で開かなくなります。入れ直すと続きが使えます。
+- `pair` に `--can-allow` を付けると、その iPhone から「許可」も押せます。付けなければ、断ることだけができます。
+- 無料の Apple ID で入れたアプリは、7 日で開かなくなります。`phone/install` をもう 1 度走らせると、続きが使えます。
+- 確かめる時は `tools/lint.py --deep`（形・clippy・証明）。
 
 ## 作り方の決まり
 
