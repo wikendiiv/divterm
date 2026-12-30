@@ -89,7 +89,10 @@ final class KeeperLink: @unchecked Sendable {
     view = ComposingTerminalView(frame: NSRect(x: 0, y: 0, width: 640, height: 400), font: font)
     super.init()
     view.terminalDelegate = self
-    view.nativeBackgroundColor = NSColor(Ink.ground)
+    // 背景は、後ろの板が塗る。端末は透かす
+    view.nativeBackgroundColor = .clear
+    // 部品は、始めに自分の層を黒く塗る。色を替えても、そのまま残る
+    view.layer?.backgroundColor = .clear
     view.nativeForegroundColor = NSColor(Ink.text)
     view.installColors(Ink.palette)
     let made = KeeperLink(

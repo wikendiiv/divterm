@@ -14,6 +14,23 @@ import Observation
   private(set) var trouble = ""
   private(set) var board = Board.empty
   private(set) var showsSidebar = true
+  /// 端末の背景の濃さ。設定の `background-opacity`。なければ、今の DivTerm と同じ 0.85。
+  private(set) var opacity = 0.85
+  /// 背景の向こうを、ぼかすか。設定の `background-blur = false` で切る。
+  private(set) var blurs = true
+  /// 横の一覧の幅。境目を引いて変える。アプリが覚える。
+  private(set) var sidebarWidth = Store.keptWidth()
+
+  private static let widthKey = "sidebarWidth"
+  private static func keptWidth() -> Double {
+    let kept = UserDefaults.standard.double(forKey: widthKey)
+    return kept == 0 ? 190 : min(max(kept, 120), 480)
+  }
+
+  func resizeSidebar(to width: Double) {
+    sidebarWidth = min(max(width, 120), 480)
+    UserDefaults.standard.set(sidebarWidth, forKey: Self.widthKey)
+  }
   private(set) var marks = Marks.empty
   private(set) var manners = Manners.usual
   private(set) var notice = Label(text: "")
@@ -303,6 +320,10 @@ import Observation
     }
     let all = { (key: String) in pairs.filter { $0.0 == key }.map { Label(text: $0.1) } }
     let values = all("keybind")
+    opacity =
+      all("background-opacity").last.flatMap { Double($0.text) }.map { min(max($0, 0.2), 1) }
+      ?? 0.85
+    blurs = all("background-blur").last?.text != "false"
     let compat: Compat = all("herdr-compat").last == Label(text: "true") ? .on : .off
     // 切の間は、プラグインのフォルダも読まない
     let (plugins, unread) = compat == .on ? Self.plugins(all("herdr-plugin")) : ([], [])

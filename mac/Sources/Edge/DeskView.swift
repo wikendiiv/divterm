@@ -29,7 +29,7 @@ struct TreeView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
       }
-      .padding(2).background(Ink.ground)
+      .padding(2).background(Ink.ground.opacity(store.opacity))
       .overlay(alignment: .top) { (name == focus ? Ink.blue : Ink.face).frame(height: 1) }
     case .split(.side, let share, let first, let second):
       GeometryReader { room in
@@ -88,7 +88,8 @@ struct SidebarView: View {
       Button("＋ Space") { store.handle(.newSpace) }
         .buttonStyle(.plain).foregroundStyle(Ink.dim).padding(8)
     }
-    .frame(width: 190).background(Ink.board)
+    .frame(width: store.sidebarWidth).background(Ink.board)
+    .overlay(alignment: .trailing) { SidebarEdge(store: store) }
   }
 
   /// `claude` の様子の印。`claude` が動いていないペインには、付けない。
@@ -155,6 +156,50 @@ struct TabBarView: View {
   }
 }
 
+/// 横の一覧の右の境目。引くと、幅が変わる。
+private struct SidebarEdge: View {
+  let store: Store
+  @State private var from: Double?
+
+  var body: some View {
+    Color.clear.frame(width: 7).contentShape(Rectangle())
+      .onHover { isOver in
+        if isOver { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+      }
+      .gesture(
+        DragGesture(minimumDistance: 1, coordinateSpace: .global)
+          .onChanged { drag in
+            let start = from ?? store.sidebarWidth
+            from = start
+            store.resizeSidebar(to: start + drag.translation.width)
+          }
+          .onEnded { _ in from = nil }
+      )
+      .accessibilityLabel("横の一覧の幅。引いて変えます")
+  }
+}
+
+/// 窓を透かし、向こうをぼかす。端末の背景は、この上に、濃さを付けて塗る。
+private struct WindowBack: NSViewRepresentable {
+  let blurs: Bool
+
+  func makeNSView(context: Context) -> NSVisualEffectView {
+    let view = NSVisualEffectView()
+    view.blendingMode = .behindWindow
+    view.material = .fullScreenUI
+    view.state = .active
+    return view
+  }
+
+  func updateNSView(_ view: NSVisualEffectView, context: Context) {
+    view.isHidden = !blurs
+    DispatchQueue.main.async {
+      view.window?.isOpaque = false
+      view.window?.backgroundColor = .clear
+    }
+  }
+}
+
 struct DeskView: View {
   let store: Store
 
@@ -182,7 +227,8 @@ struct DeskView: View {
               Text("ペインがありません").font(.bold13)
               Text("⌘T で開きます。⌘D で右に、⇧⌘D で下に分けます。").foregroundStyle(Ink.mid)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity).background(Ink.ground)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Ink.ground.opacity(store.opacity))
           }
         }
         HStack(spacing: 12) {
@@ -199,5 +245,6 @@ struct DeskView: View {
       }
     }
     .font(.body13).foregroundStyle(Ink.text)
+    .background(WindowBack(blurs: store.blurs).ignoresSafeArea())
   }
 }

@@ -21,7 +21,7 @@ final class ComposingTerminalView: TerminalView {
         .underlineStyle: NSUnderlineStyle.single.rawValue,
       ])
     overlay.drawsBackground = true
-    overlay.backgroundColor = nativeBackgroundColor
+    overlay.backgroundColor = NSColor(Ink.ground)
     overlay.sizeToFit()
     // 右の端を越える時は、左へ寄せる
     let caret = caretFrame
