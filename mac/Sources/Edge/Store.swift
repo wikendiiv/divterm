@@ -97,11 +97,40 @@ import Observation
         session.type("echo \(name.text); ls -G /\n")
       }
       try? await Task.sleep(for: .seconds(4))
+      await pressAll(ProcessInfo.processInfo.environment["DIVTERM_NEXT_KEYS"] ?? "")
       guard let view = NSApp.windows.first?.contentView,
         let image = view.bitmapImageRepForCachingDisplay(in: view.bounds)
       else { return }
       view.cacheDisplay(in: view.bounds, to: image)
       try? image.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: shot))
+    }
+
+    /// キーを押したことにして、本物と同じ道（`pressed`）に流す。`wait:3` は、3 秒待つ。
+    private func pressAll(_ script: String) async {
+      let codes: [String: UInt16] = [
+        "a": 0, "s": 1, "d": 2, "f": 3, "b": 11, "v": 9, "t": 17, "w": 13, "l": 37, "x": 7,
+      ]
+      let flags: [(Mods, NSEvent.ModifierFlags)] = [
+        (.control, .control), (.option, .option), (.shift, .shift), (.command, .command),
+      ]
+      for word in script.split(separator: " ").map(String.init) {
+        if word.hasPrefix("wait:") {
+          try? await Task.sleep(for: .seconds(Double(word.dropFirst(5)) ?? 1))
+          continue
+        }
+        guard let stroke = KeyStroke(text: word) else { continue }
+        let code = codes[stroke.key.text] ?? Self.special.first { $0.value == stroke.key.text }?.key
+        let held = flags.filter { stroke.mods.contains($0.0) }.reduce(NSEvent.ModifierFlags()) {
+          $0.union($1.1)
+        }
+        let event = NSEvent.keyEvent(
+          with: .keyDown, location: .zero, modifierFlags: held, timestamp: 0,
+          windowNumber: NSApp.windows.first?.windowNumber ?? 0, context: nil,
+          characters: stroke.key.text, charactersIgnoringModifiers: stroke.key.text,
+          isARepeat: false, keyCode: code ?? 0)
+        if let event { NSApp.postEvent(event, atStart: false) }
+        try? await Task.sleep(for: .seconds(1.2))
+      }
     }
   #endif
 
@@ -163,7 +192,19 @@ import Observation
       compat: all("herdr-compat").last == Label(text: "true") ? .on : .off,
       ignored: Set(all("herdr-plugin-ignore")))
     let readings = values.map(reading)
+    // `vn` のキー表。Ghostty の設定と同じファイルを、読むだけ
+    let vsmodeFile = all("vsmode-keys-file").last.map {
+      URL(fileURLWithPath: $0.text.replacingOccurrences(of: "~", with: Self.home.path))
+    }
+    let vsmodeText = vsmodeFile.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
+    let vsmodeValues = vsmodeText.split(whereSeparator: \.isNewline).compactMap { line -> Label? in
+      let parts = line.split(separator: "=", maxSplits: 1).map {
+        $0.trimmingCharacters(in: .whitespaces)
+      }
+      return parts.count == 2 && parts[0] == "keybind" ? Label(text: parts[1]) : nil
+    }
     keymap = readings.reduce(Keymap.standard) { $0.applying($1) }
+      .with(vsmode: VsmodeKeys.reading(vsmodeValues))
     let unknown = readings.filter { if case .unknown = $0 { true } else { false } }.count
     trouble = unknown == 0 ? "" : "設定：まだない操作 \(unknown) 行を飛ばしました"
   }
@@ -193,10 +234,22 @@ import Observation
 
   /// 押したキーを、アプリで受けたか。受けなければ、中のプログラムに渡る。
   private func pressed(_ event: NSEvent) -> Bool {
-    let resolution = keymap.resolve(Self.strokes(event), after: lead)
+    let strokes = Self.strokes(event)
+    let focus = desk.tab?.focus
+    let isVim = focus.flatMap { marks.panes[$0]?[Label(text: "vsmode")] } == Label(text: "on")
+    let resolution = keymap.resolve(strokes, in: isVim ? .vsmode : .plain, after: lead)
     lead = nil
     switch resolution {
-    case .pass: return false
+    case .pass:
+      // Cmd のキーは、端末がそのままでは送らない。`vn` には、読める形にして送る
+      let isCommand = strokes.first?.mods.contains(.command) == true
+      let isListed = strokes.contains(where: keymap.vsmode.keys.contains)
+      guard isVim, isCommand || isListed, let text = strokes.first.flatMap(encoded), let focus
+      else {
+        return false
+      }
+      sessions[focus]?.type(text.text)
+      return true
     case .ignore: return true
     case .lead(let stroke):
       lead = stroke

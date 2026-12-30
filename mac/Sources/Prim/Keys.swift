@@ -26,14 +26,25 @@ struct Mods: OptionSet, Hashable, Sendable {
 struct KeyName: Hashable, Sendable {
   let text: String
 
-  private static let named: Set<String> = [
-    "enter", "tab", "escape", "space", "backspace", "delete", "left", "right", "up", "down", "home",
-    "end", "page_up", "page_down",
+  /// Ghostty と同じ別名（`arrow_left`・`return`・`bracket_left`）。`_` と `-` は、あってもなくても同じ。
+  private static let names: [String: String] = [
+    "enter": "enter", "return": "enter", "tab": "tab", "escape": "escape", "esc": "escape",
+    "space": "space", "backspace": "backspace", "bs": "backspace", "delete": "delete",
+    "del": "delete", "left": "left", "arrowleft": "left", "right": "right", "arrowright": "right",
+    "up": "up", "arrowup": "up", "down": "down", "arrowdown": "down", "home": "home", "end": "end",
+    "pageup": "page_up", "pagedown": "page_down", "minus": "-", "equal": "=", "plus": "+",
+    "comma": ",", "period": ".", "slash": "/", "backslash": "\\", "quote": "'", "semicolon": ";",
+    "backtick": "`", "backquote": "`", "bracketleft": "[", "bracketright": "]",
   ]
 
   init?(text: String) {
-    guard text.count == 1 || Self.named.contains(text) else { return nil }
-    self.text = text.count == 1 ? text.lowercased() : text
+    if text.count == 1 {
+      self.text = text.lowercased()
+      return
+    }
+    let plain = text.lowercased().filter { $0 != "_" && $0 != "-" }
+    guard let found = Self.names[plain] else { return nil }
+    self.text = found
   }
 }
 

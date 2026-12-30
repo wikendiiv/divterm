@@ -37,9 +37,83 @@ enum Reading: Hashable, Sendable {
   case unknown(Label)
 }
 
+/// `vn` のペインで、アプリが受けずに nvim へ渡すキー。設定の `vsmode-keys-file` のキー表 `vnvim`。
+struct VsmodeKeys: Hashable, Sendable {
+  let keys: Set<KeyStroke>
+
+  static let none = VsmodeKeys(keys: [])
+
+  /// Ghostty の書き方のファイルから読む。キー表 `vnvim` のほかの行は使わない。
+  static func reading(_ values: [Label]) -> VsmodeKeys {
+    let table = "vnvim/"
+    let flags = ["unconsumed:", "performable:", "global:", "all:"]
+    let keys = values.reduce(Set<KeyStroke>()) { found, value in
+      guard value.text.hasPrefix(table) else { return found }
+      let binding = value.text.dropFirst(table.count)
+      // `vnvim/` だけの行は、キー表を空にして始める印
+      guard !binding.isEmpty else { return [] }
+      let bare = flags.reduce(Label(text: "\(binding)")) { name, flag in
+        name.text.hasPrefix(flag) ? Label(text: "\(name.text.dropFirst(flag.count))") : name
+      }
+      guard let cut = bare.text.firstIndex(of: "="),
+        let stroke = KeyStroke(text: "\(bare.text[..<cut])")
+      else { return found }
+      return found.union([stroke])
+    }
+    return VsmodeKeys(keys: keys)
+  }
+}
+
+/// 打つ先のペインで、何が動いているか。
+enum Mode: Hashable, Sendable {
+  case plain
+  /// `vn`（印 `vsmode=on`）。
+  case vsmode
+}
+
 struct Keymap: Hashable, Sendable {
   /// 先にあるものが勝つ。
   let bindings: [Binding]
+  let vsmode: VsmodeKeys
+
+  init(bindings: [Binding], vsmode: VsmodeKeys = .none) {
+    self.bindings = bindings
+    self.vsmode = vsmode
+  }
+
+  func with(vsmode: VsmodeKeys) -> Keymap { Keymap(bindings: bindings, vsmode: vsmode) }
+}
+
+/// Cmd のキーを、nvim が `<D-…>` と読める形（CSI u）にする。端末は、Cmd のキーを送る形を持たない。
+func encoded(_ stroke: KeyStroke) -> Label? {
+  let weights: [(Mods, Ordinal?)] = [
+    (.shift, Ordinal(number: 1)), (.option, Ordinal(number: 2)), (.control, Ordinal(number: 4)),
+    (.command, Ordinal(number: 8)),
+  ]
+  let held = weights.filter { stroke.mods.contains($0.0) }.compactMap(\.1?.number)
+  let mods = held.reduce(1, +)
+  let letters: [Label: Label] = [
+    Label(text: "left"): Label(text: "D"), Label(text: "right"): Label(text: "C"),
+    Label(text: "up"): Label(text: "A"), Label(text: "down"): Label(text: "B"),
+    Label(text: "home"): Label(text: "H"), Label(text: "end"): Label(text: "F"),
+  ]
+  let tildes: [Label: Label] = [
+    Label(text: "delete"): Label(text: "3"), Label(text: "page_up"): Label(text: "5"),
+    Label(text: "page_down"): Label(text: "6"),
+  ]
+  let codes: [Label: Label] = [
+    Label(text: "enter"): Label(text: "13"), Label(text: "tab"): Label(text: "9"),
+    Label(text: "escape"): Label(text: "27"), Label(text: "space"): Label(text: "32"),
+    Label(text: "backspace"): Label(text: "127"),
+  ]
+  let name = Label(text: stroke.key.text)
+  if let letter = letters[name] { return Label(text: "\u{1b}[1;\(mods)\(letter.text)") }
+  if let number = tildes[name] { return Label(text: "\u{1b}[\(number.text);\(mods)~") }
+  if let code = codes[name] { return Label(text: "\u{1b}[\(code.text);\(mods)u") }
+  guard name.text.unicodeScalars.count == 1, let scalar = name.text.unicodeScalars.first else {
+    return nil
+  }
+  return Label(text: "\u{1b}[\(scalar.value);\(mods)u")
 }
 
 private func named(_ name: Label) -> Action? {
@@ -141,9 +215,10 @@ extension Keymap {
   func applying(_ reading: Reading) -> Keymap {
     switch reading {
     case .bound(let binding):
-      Keymap(bindings: [binding] + bindings.filter { $0.trigger != binding.trigger })
+      Keymap(
+        bindings: [binding] + bindings.filter { $0.trigger != binding.trigger }, vsmode: vsmode)
     case .unbound(let trigger):
-      Keymap(bindings: bindings.filter { $0.trigger != trigger })
+      Keymap(bindings: bindings.filter { $0.trigger != trigger }, vsmode: vsmode)
     case .unknown:
       self
     }
@@ -157,8 +232,11 @@ extension Keymap {
   }
 
   /// 押したキーの行き先を決める。`strokes` は、同じ 1 回の押し方の、読み方の候補。
-  func resolve(_ strokes: [KeyStroke], after lead: KeyStroke?) -> Resolution {
+  func resolve(_ strokes: [KeyStroke], in mode: Mode, after lead: KeyStroke?) -> Resolution {
+    let isForVim = mode == .vsmode && strokes.contains(where: vsmode.keys.contains)
     guard let lead else {
+      // 優先の順は、vnvim、アプリの割り当て、プログラム
+      if isForVim { return .pass }
       if let action = action(strokes, after: nil) { return .action(action) }
       let leads = strokes.filter { stroke in bindings.contains { $0.trigger.lead == stroke } }
       return leads.first.map(Resolution.lead) ?? .pass
@@ -166,6 +244,8 @@ extension Keymap {
     // 1 つ目のキーを 2 回押すと、そのキーそのものが中のプログラムに届く
     if strokes.contains(lead) { return .pass }
     if let action = action(strokes, after: lead) { return .action(action) }
+    // vnvim のキーは、`vn` のペインではアプリの操作ではない。1 つ目のキーを取り消すだけにする
+    if isForVim { return .ignore }
     // Cmd のキーは 1 つで完結する操作なので、そちらを行う
     let withCommand = strokes.filter { $0.mods.contains(.command) }
     if let action = action(withCommand, after: nil) { return .action(action) }
