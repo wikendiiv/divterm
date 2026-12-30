@@ -2,7 +2,9 @@
 //! Lean の写し（`Compare.lean`）と、字のまま同じになるはず。`tools/compare.py` が比べる。
 #![allow(clippy::disallowed_types)]
 
-use crate::step::{AskKind, Audience, Choice, Grant, Passage, Status, gate, keys, notice};
+use crate::step::{
+    AskKind, Audience, Choice, Grant, Passage, Seat, Status, gate, keys, notice, relay,
+};
 
 const GRANTS: [(&str, Grant); 3] = [
     ("read", Grant::Read),
@@ -25,6 +27,7 @@ const STATUSES: [(&str, Status); 8] = [
     ("failed", Status::Failed),
     ("idle", Status::Idle),
 ];
+const SEATS: [(&str, Seat); 2] = [("phone", Seat::Phone), ("desk", Seat::Desk)];
 const AUDIENCES: [(&str, Audience); 2] = [("away", Audience::Away), ("present", Audience::Present)];
 
 fn passage(passage: Passage) -> &'static str {
@@ -44,6 +47,9 @@ pub fn print() {
     }
     for (g, grant) in GRANTS {
         println!("keys {g} {}", passage(keys(grant)));
+    }
+    for (s, seat) in SEATS {
+        println!("relay {s} {}", passage(relay(seat)));
     }
     for (b, before) in STATUSES {
         for (a, after) in STATUSES {

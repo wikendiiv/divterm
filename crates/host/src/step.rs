@@ -137,6 +137,21 @@ pub enum Event {
     PhoneJoined(Link, Grant),
     /// PC のアプリがつないだ。見るだけで、通知を止めない。
     DeskJoined(Link),
+    /// herdr の道具が、互換の口で、生きているかを聞いた。頼みの番号を、そのまま返す。
+    GuestPinged(Link, Json),
+    /// herdr の道具が、互換の口で頼んだ。並びを知っているのは PC のアプリなので、そこへ回す。
+    GuestAsked {
+        guest: Link,
+        id: Json,
+        request: Json,
+    },
+    GuestLeft(Link),
+    /// 回した頼みに、答えが来た。
+    Replied {
+        from: Link,
+        guest: Link,
+        line: Json,
+    },
     PhoneLeft(Link),
     Watched {
         phone: Link,
@@ -199,6 +214,18 @@ pub enum Note {
     Vitals(Json),
     /// つながっている iPhone の数。
     Phones(Count),
+    /// herdr の道具の頼み。PC のアプリが答える。
+    Asked(Link, Json),
+}
+
+/// 互換の口への答え。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Reply {
+    Pong(Json),
+    /// PC のアプリの答えを、そのまま。
+    Line(Json),
+    /// PC のアプリが開いていない。
+    NoDesk(Json),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -211,6 +238,8 @@ pub enum Send {
     Keeper(Link, Option<Word>),
     /// 端末に打つ。
     Screen(Link, Bytes),
+    /// 互換の口に答えて、閉じる。
+    Guest(Link, Reply),
 }
 
 /// `claude` が、どの端末の中で動いているか。
@@ -235,7 +264,7 @@ struct Pane {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Seat {
+pub enum Seat {
     Phone,
     Desk,
 }
@@ -262,6 +291,8 @@ pub struct State {
     phones: Vec<Phone>,
     usage: Option<Json>,
     vitals: Option<Json>,
+    /// 答えを待っている、herdr の道具と、その頼みの番号。
+    guests: Vec<(Link, Json)>,
 }
 
 /// スマホで数十画面分。これより古い行は、覚えない。
@@ -385,6 +416,12 @@ impl State {
     }
 
     /// つながっている iPhone の数。PC のアプリは数えない。
+    /// つないでいる PC のアプリ。
+    fn desk(&self) -> Option<Link> {
+        let mut desks = self.phones.iter().filter(|phone| phone.seat == Seat::Desk);
+        desks.next().map(|phone| phone.link)
+    }
+
     fn count(&self) -> Count {
         Count::of(self.phones.iter().filter(|phone| phone.seat == Seat::Phone))
     }
@@ -506,6 +543,17 @@ pub fn notice(before: Status, after: Status, audience: Audience) -> Option<Waiti
 
 /// 端末に打ってよいか。見るだけの iPhone は、打てない。
 ///
+/// herdr の道具への答えを、通すか。答えてよいのは、PC のアプリだけ。
+///
+/// 証明：Host.only_desk_replies
+#[must_use]
+pub fn relay(seat: Seat) -> Passage {
+    match seat {
+        Seat::Desk => Passage::Through,
+        Seat::Phone => Passage::Held,
+    }
+}
+
 /// 証明：Host.reader_keys_nothing
 #[must_use]
 pub fn keys(grant: Grant) -> Passage {
@@ -741,8 +789,50 @@ fn moved(state: State, event: Event) -> (State, Vec<Send>) {
                 .filter(|phone| phone.link != link)
                 .collect();
             let next = State { phones, ..state };
-            let sends = next.counted();
-            (next, sends)
+            // 答える相手がいなくなったら、待たせない
+            if next.desk().is_some() {
+                let sends = next.counted();
+                return (next, sends);
+            }
+            let refused = next.guests.iter().cloned();
+            let refused = refused.map(|(guest, id)| Send::Guest(guest, Reply::NoDesk(id)));
+            let sends = refused.chain(next.counted()).collect();
+            (
+                State {
+                    guests: Vec::new(),
+                    ..next
+                },
+                sends,
+            )
+        }
+        Event::GuestPinged(guest, id) => (state, vec![Send::Guest(guest, Reply::Pong(id))]),
+        Event::GuestAsked { guest, id, request } => match state.desk() {
+            Some(desk) => {
+                let waiting = [(guest, id)];
+                let guests = state.guests.iter().cloned().chain(waiting).collect();
+                let sends = vec![Send::Phone(desk, Note::Asked(guest, request))];
+                (State { guests, ..state }, sends)
+            }
+            None => (state, vec![Send::Guest(guest, Reply::NoDesk(id))]),
+        },
+        Event::GuestLeft(guest) => {
+            let guests = state.guests.into_iter();
+            let guests = guests.filter(|(each, _)| *each != guest).collect();
+            (State { guests, ..state }, Vec::new())
+        }
+        Event::Replied { from, guest, line } => {
+            let seat = state.phones.iter().find(|phone| phone.link == from);
+            let passage = seat.map_or(Passage::Held, |phone| relay(phone.seat));
+            let is_waiting = state.guests.iter().any(|(each, _)| *each == guest);
+            match (passage, is_waiting) {
+                (Passage::Through, true) => {
+                    let guests = state.guests.into_iter();
+                    let guests = guests.filter(|(each, _)| *each != guest).collect();
+                    let sends = vec![Send::Guest(guest, Reply::Line(line))];
+                    (State { guests, ..state }, sends)
+                }
+                (Passage::Through | Passage::Held, _) => (state, Vec::new()),
+            }
         }
         Event::Watched { phone, pane } => {
             let watch = |each: Phone| {

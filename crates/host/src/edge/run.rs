@@ -12,7 +12,7 @@ use std::sync::mpsc::{Sender, channel};
 use std::thread;
 use std::time::Duration;
 
-use super::{bark, keep, pair, place, table, view, vitals, wire};
+use super::{bark, herdr, keep, pair, place, table, view, vitals, wire};
 use crate::prim::Link;
 use crate::step::{Event, Grant, Send, State, step};
 
@@ -20,6 +20,7 @@ const PORT: u16 = 47160;
 /// プラグインの 1 行は 300 KB まで。
 const LONGEST_LINE: u64 = 4 << 20;
 const WRITE_WAIT: Duration = Duration::from_secs(5);
+const GUEST_WAIT: Duration = Duration::from_secs(15);
 const START_WAIT: Duration = Duration::from_millis(100);
 const START_TRIES: u32 = 50;
 const TAILSCALE: [&str; 2] = [
@@ -39,6 +40,8 @@ enum Role {
     Plugin,
     Stranger,
     Phone,
+    /// herdr の道具。1 つ頼んで、答えを受けたら終わる。
+    Guest,
 }
 
 enum Came {
@@ -105,6 +108,50 @@ fn accept_plugins(listener: &UnixListener, came: &Sender<Came>) {
     }
 }
 
+/// 改行を付けずに、送る側だけを閉じる相手もいる。
+fn read_guest(link: Link, stream: UnixStream, came: &Sender<Came>) {
+    let _ = stream.set_read_timeout(Some(GUEST_WAIT));
+    let mut line = Vec::new();
+    let _ = BufReader::new(stream)
+        .take(LONGEST_LINE)
+        .read_until(b'\n', &mut line);
+    let line = String::from_utf8_lossy(&line).into_owned();
+    if came.send(Came::Line(link, line)).is_ok() {
+        // 答えが来なくても、いつまでも待たせない
+        thread::sleep(GUEST_WAIT);
+    }
+    let _ = came.send(Came::Closed(link));
+}
+
+fn accept_guests(listener: &UnixListener, came: &Sender<Came>) {
+    for stream in listener.incoming().flatten() {
+        let _ = stream.set_write_timeout(Some(WRITE_WAIT));
+        let Some(link) = Link::new(LINKS.fetch_add(1, Ordering::Relaxed)) else {
+            continue;
+        };
+        let Ok(reader) = stream.try_clone() else {
+            continue;
+        };
+        if came
+            .send(Came::Opened(link, Role::Guest, Wire::Unix(stream)))
+            .is_ok()
+        {
+            let came = came.clone();
+            thread::spawn(move || read_guest(link, reader, &came));
+        }
+    }
+}
+
+/// 前の口に、名前を重ねる。消してから作ると、その間に来た本物の `herdr` が、相手がいないと思う。
+fn open_door() -> io::Result<UnixListener> {
+    let place = place::herdr_socket()?;
+    let fresh = place.with_extension("new");
+    let _ = std::fs::remove_file(&fresh);
+    let door = UnixListener::bind(&fresh)?;
+    std::fs::rename(&fresh, &place)?;
+    Ok(door)
+}
+
 fn accept_phones(listener: &TcpListener, came: &Sender<Came>) {
     for stream in listener.incoming().flatten() {
         let _ = stream.set_write_timeout(Some(WRITE_WAIT));
@@ -141,6 +188,7 @@ fn events(role: Role, link: Link, line: &str) -> (Role, Option<Event>) {
             event => (role, event),
         },
         Role::Phone => (role, wire::from_phone(link, line)),
+        Role::Guest => (role, Some(wire::from_guest(link, line))),
         Role::Stranger => match wire::token_of(line).and_then(|token| pair::grant_of(&token)) {
             Some(grant) => (Role::Phone, Some(Event::PhoneJoined(link, grant))),
             None => (role, None),
@@ -160,6 +208,15 @@ fn deliver(wires: &mut HashMap<Link, (Role, Wire)>, sends: Vec<Send>) {
             Send::Phone(link, note) => (link, wire::to_phone(&note)),
             Send::Screen(link, bytes) => (link, wire::to_screen(&bytes)),
             Send::Keeper(link, session) => (link, wire::to_keeper(session.as_ref())),
+            Send::Guest(link, reply) => {
+                // 届いた分を残して閉じると、相手は、答えを読む前に「切れた」とだけ知る
+                if let Some((_, Wire::Unix(stream))) = wires.get_mut(&link) {
+                    let line = format!("{}\n", wire::to_guest(&reply));
+                    let _ = stream.write_all(line.as_bytes());
+                    let _ = stream.shutdown(Shutdown::Write);
+                }
+                continue;
+            }
         };
         if let Some((_, wire)) = wires.get_mut(&link) {
             // 読む側が、切れたことに気づいて片付ける
@@ -187,6 +244,11 @@ fn serve() -> io::Result<()> {
     std::fs::write(place::address()?, format!("{home}:{port}\n"))?;
     let (came, comes) = channel();
     let for_phones = came.clone();
+    // 互換の口は、いつも開けておく。設定が切の時に断るのは、PC のアプリ
+    if let Ok(door) = open_door() {
+        let for_guests = came.clone();
+        thread::spawn(move || accept_guests(&door, &for_guests));
+    }
     thread::spawn(move || accept_plugins(&plugins, &came));
     let for_vitals = for_phones.clone();
     thread::spawn(move || accept_phones(&phones, &for_phones));
@@ -212,7 +274,7 @@ fn serve() -> io::Result<()> {
                     *role = now;
                     let session = match now {
                         Role::Plugin => wire::session_of(line.trim_end()),
-                        Role::Phone | Role::Stranger => None,
+                        Role::Phone | Role::Stranger | Role::Guest => None,
                     };
                     event
                         .into_iter()
@@ -223,6 +285,7 @@ fn serve() -> io::Result<()> {
             Came::Closed(link) => match wires.remove(&link).map(|(role, _)| role) {
                 Some(Role::Plugin) => vec![Event::PluginLeft(link), Event::ScreenLeft(link)],
                 Some(Role::Phone) => vec![Event::PhoneLeft(link)],
+                Some(Role::Guest) => vec![Event::GuestLeft(link)],
                 Some(Role::Stranger) | None => Vec::new(),
             },
             Came::Felt(felt) => vec![Event::Felt(felt)],
@@ -313,6 +376,9 @@ const HELP: &str = "使い方：
   divterm-next serve                     サーバーを前で動かす";
 
 pub fn start() -> ExitCode {
+    if herdr::is_called() {
+        return ExitCode::from(herdr::main());
+    }
     let words: Vec<String> = std::env::args().skip(1).collect();
     let (order, rest) = words
         .split_first()

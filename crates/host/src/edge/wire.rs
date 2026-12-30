@@ -7,9 +7,12 @@ use serde_json::{Value, json};
 
 use crate::prim::{Bytes, CallId, Json, Link, Size, TurnNumber, Word};
 use crate::step::{
-    Ask, AskKind, Choice, Doing, Ended, Event, Grant, Message, News, Note, Order, Row, ScreenRow,
-    Status, Tail, Typed, Whole,
+    Ask, AskKind, Choice, Doing, Ended, Event, Grant, Message, News, Note, Order, Reply, Row,
+    ScreenRow, Status, Tail, Typed, Whole,
 };
+
+/// herdr の道具と話す形の版。違うと、本物の `herdr` の命令は、頼む前にあきらめる。
+const HERDR_PROTOCOL: u32 = 22;
 
 const ASKING: [&str; 2] = ["permission prompt", "input needed"];
 
@@ -222,8 +225,48 @@ fn pane_of(value: &Value) -> Option<Link> {
     Link::new(value.get("pane")?.as_u64()?)
 }
 
+/// herdr の道具の 1 行。読めなければ、番号なしの頼みとして回さず、断る。
+pub fn from_guest(guest: Link, line: &str) -> Event {
+    let value: Value = serde_json::from_str(line).unwrap_or(Value::Null);
+    let id = Json::of(value.get("id").unwrap_or(&Value::Null));
+    if value.get("method").and_then(Value::as_str) == Some("ping") {
+        return Event::GuestPinged(guest, id);
+    }
+    Event::GuestAsked {
+        guest,
+        id,
+        request: Json::of(&value),
+    }
+}
+
+pub fn to_guest(reply: &Reply) -> String {
+    match reply {
+        Reply::Pong(id) => format!(
+            "{{\"id\":{},\"result\":{}}}",
+            id.text(),
+            json!({"type": "pong", "version": env!("CARGO_PKG_VERSION"), "protocol": HERDR_PROTOCOL})
+        ),
+        Reply::Line(line) => line.text().to_owned(),
+        Reply::NoDesk(id) => format!(
+            "{{\"id\":{},\"error\":{}}}",
+            id.text(),
+            json!({"code": "no_foreground_client", "message": "DivTerm Next のアプリが開いていません"})
+        ),
+    }
+}
+
 pub fn from_phone(phone: Link, line: &str) -> Option<Event> {
     let value: Value = serde_json::from_str(line).ok()?;
+    if let Some(reply) = value.get("reply") {
+        return Some(Event::Replied {
+            from: phone,
+            guest: reply
+                .get("guest")
+                .and_then(Value::as_u64)
+                .and_then(Link::new)?,
+            line: Json::of(reply.get("line")?),
+        });
+    }
     let typed = |pane: Link, typed: Typed| Event::Typed { phone, pane, typed };
     if let Some(pane) = value
         .get("watch")
@@ -340,6 +383,11 @@ fn chat(pane: Link, message: &Message) -> String {
 
 pub fn to_phone(note: &Note) -> String {
     match note {
+        Note::Asked(guest, request) => format!(
+            "{{\"ask\":{{\"guest\":{},\"request\":{}}}}}",
+            guest.number(),
+            request.text()
+        ),
         Note::Hello(grant) => {
             json!({"hello": {"grant": grant_word(*grant), "form": 1}}).to_string()
         }

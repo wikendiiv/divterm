@@ -43,6 +43,26 @@ pub fn socket() -> io::Result<PathBuf> {
     Ok(state()?.join("host.sock"))
 }
 
+/// herdr の道具（`vn`・GitHub のプラグイン）が話しかける口。
+pub fn herdr_socket() -> io::Result<PathBuf> {
+    Ok(state()?.join("herdr.sock"))
+}
+
+/// `herdr` の名前で呼べる、この命令へのリンク。`bin` には置かない。普段の `herdr` を隠さないため。
+pub fn lay_herdr() -> io::Result<PathBuf> {
+    let folder = made(home()?.join(".local/share").join(NAME).join("herdr"))?;
+    let link = folder.join("herdr");
+    let target = std::env::current_exe()?;
+    if fs::read_link(&link).is_ok_and(|found| found == target) {
+        return Ok(link);
+    }
+    let fresh = folder.join("herdr.new");
+    let _ = fs::remove_file(&fresh);
+    std::os::unix::fs::symlink(&target, &fresh)?;
+    fs::rename(&fresh, &link)?;
+    Ok(link)
+}
+
 /// Bark の宛先と、暗号の鍵。
 pub fn bark() -> io::Result<PathBuf> {
     Ok(state()?.join("bark"))

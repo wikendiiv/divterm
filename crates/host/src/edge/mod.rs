@@ -1,6 +1,7 @@
 //! OS と通信に触る所。判断は `step` に置く。
 
 pub mod bark;
+pub mod herdr;
 pub mod keep;
 pub mod pair;
 pub mod place;

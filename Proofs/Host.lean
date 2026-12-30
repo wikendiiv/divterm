@@ -49,6 +49,20 @@ theorem can_always_deny (grant : Grant) (kind : AskKind) :
   cases grant <;> cases kind <;> simp [gate]
 
 /-- 端末に打ってよいか。`step.rs` の `keys` と同じ形。 -/
+inductive Seat where
+  | phone
+  | desk
+deriving DecidableEq
+
+/-- herdr の道具への答えを、通すか。 -/
+def relay : Seat → Passage
+  | .desk => .through
+  | .phone => .held
+
+/-- 道具に答えられるのは、PC のアプリだけ。iPhone は、道具をだませない。 -/
+theorem only_desk_replies (seat : Seat) : relay seat = .through → seat = .desk := by
+  cases seat <;> simp [relay]
+
 def keys : Grant → Passage
   | .type => .through
   | .allow => .through

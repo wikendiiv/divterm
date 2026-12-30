@@ -11,6 +11,7 @@ def choices : List (String × Choice) := [("allow", .allow), ("deny", .deny)]
 def statuses : List (String × Status) :=
   [("working", .working), ("approval", .approval), ("question", .question), ("plan", .plan),
    ("done", .done), ("stopped", .stopped), ("failed", .failed), ("idle", .idle)]
+def seats : List (String × Seat) := [("phone", .phone), ("desk", .desk)]
 def audiences : List (String × Audience) := [("away", .away), ("present", .present)]
 
 def passage : Passage → String
@@ -24,6 +25,8 @@ def main : IO Unit := do
         IO.println s!"gate {g} {k} {c} {passage (gate grant kind choice)}"
   for (g, grant) in grants do
     IO.println s!"keys {g} {passage (keys grant)}"
+  for (s, seat) in seats do
+    IO.println s!"relay {s} {passage (relay seat)}"
   for (b, before) in statuses do
     for (a, after) in statuses do
       for (u, audience) in audiences do

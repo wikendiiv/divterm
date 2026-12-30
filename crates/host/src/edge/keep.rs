@@ -328,6 +328,7 @@ pub fn keep(rest: &[String]) -> io::Result<()> {
         // この中で始めた claude は、何も付けなくても iPhone から見える
         .env("CLAUDE_CODE_PLUGIN_DIRS", place::lay_plugin()?)
         .env("DIVTERM_CLI", std::env::current_exe()?);
+    herdr_env(&mut child, name)?;
     child
         .stdin(Stdio::from(slave.try_clone()?))
         .stdout(Stdio::from(slave.try_clone()?))
@@ -395,5 +396,41 @@ pub fn keep(rest: &[String]) -> io::Result<()> {
     for gone in [&socket, &record, &log] {
         let _ = std::fs::remove_file(gone);
     }
+    Ok(())
+}
+
+const HERDR_NAMES: [(&str, &str); 2] = [
+    ("DIVTERM_NEXT_TAB", "HERDR_TAB_ID"),
+    ("DIVTERM_NEXT_SPACE", "HERDR_WORKSPACE_ID"),
+];
+
+/// herdr の道具に見せる、まわりのこと。PC のアプリが、設定を見て頼んだ時だけ渡す。
+///
+/// 渡さない時は、親から来た `HERDR_` も消す。残ると、中の道具が、普段の herdr に話しかける。
+fn herdr_env(child: &mut Command, name: &str) -> io::Result<()> {
+    let inherited = std::env::vars_os().filter_map(|(key, _)| key.into_string().ok());
+    for key in inherited.filter(|key| key.starts_with("HERDR_")) {
+        child.env_remove(key);
+    }
+    if std::env::var_os("DIVTERM_NEXT_HERDR").is_none() {
+        return Ok(());
+    }
+    let command = place::lay_herdr()?;
+    // ソケットと命令は、必ず組で渡す。片方だけだと、道具は、残りを普段の herdr のもので補う。
+    // `HERDR_ENV` があると、本物の `herdr` は、この口で自分のサーバーを始めない
+    child
+        .env("HERDR_ENV", "1")
+        .env("HERDR_SOCKET_PATH", place::herdr_socket()?)
+        .env("HERDR_BIN_PATH", &command)
+        .env("HERDR_PANE_ID", name);
+    for (ours, theirs) in HERDR_NAMES {
+        if let Some(value) = std::env::var_os(ours) {
+            child.env(theirs, value);
+        }
+    }
+    let mut path = std::env::var_os("PATH").unwrap_or_else(|| "/usr/bin:/bin".into());
+    path.push(":");
+    path.push(command.parent().unwrap_or(&command));
+    child.env("PATH", path);
     Ok(())
 }
