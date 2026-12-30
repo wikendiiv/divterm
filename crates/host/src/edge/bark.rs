@@ -5,6 +5,7 @@ use std::ffi::c_void;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -12,7 +13,7 @@ use serde_json::json;
 
 use super::place;
 use crate::prim::Word;
-use crate::step::Waiting;
+use crate::step::{Passage, Waiting, chair, told};
 
 const CURL: &str = "/usr/bin/curl";
 const OFFICIAL: &str = "https://api.day.app";
@@ -201,10 +202,28 @@ pub fn notify(waiting: Waiting, folder: &Word) {
         Waiting::Permit => "許可を待っています",
         Waiting::Question => "質問に答えを待っています",
         Waiting::Plan => "計画の承認を待っています",
+        Waiting::Reply => "終わりました。次の文を待っています",
     };
+    if told(waiting, chair(idle())) == Passage::Held {
+        return;
+    }
     if let Some(bark) = Bark::find() {
         let _ = bark.post(&format!("{}：{what}", folder.text()));
     }
+}
+
+/// Mac のキーボードやマウスを、最後に触ってからの長さ。分からなければ、長く離れていると見る。
+fn idle() -> Duration {
+    let said = Command::new("/usr/sbin/ioreg")
+        .args(["-c", "IOHIDSystem", "-d", "4"])
+        .output()
+        .ok()
+        .map(|done| String::from_utf8_lossy(&done.stdout).into_owned());
+    let nanos = said.as_deref().and_then(|text| {
+        let line = text.lines().find(|line| line.contains("\"HIDIdleTime\""))?;
+        line.rsplit('=').next()?.trim().parse::<u64>().ok()
+    });
+    nanos.map_or(Duration::MAX, Duration::from_nanos)
 }
 
 /// `notify setup <鍵>`・`notify test`・`notify off`。

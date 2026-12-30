@@ -522,6 +522,41 @@ pub enum Waiting {
     Permit,
     Question,
     Plan,
+    /// 回が終わり、次の文を待っている。
+    Reply,
+}
+
+/// Mac の前に、人がいるか。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Chair {
+    Taken,
+    Empty,
+}
+
+/// Mac を最後に触ってから、この長さより短ければ、前に人がいると見る。
+const AT_DESK: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// 証明：Host.chair_taken_when_recent
+#[must_use]
+pub fn chair(idle: std::time::Duration) -> Chair {
+    if idle < AT_DESK {
+        Chair::Taken
+    } else {
+        Chair::Empty
+    }
+}
+
+/// 待ちを、本当に知らせるか。回が終わった知らせは、Mac の前に人がいれば要らない。
+/// 許可・質問・計画は、いつも知らせる。
+///
+/// 証明：Host.asks_always_told、Host.reply_only_when_empty
+#[must_use]
+pub fn told(waiting: Waiting, chair: Chair) -> Passage {
+    match (waiting, chair) {
+        (Waiting::Reply, Chair::Taken) => Passage::Held,
+        (Waiting::Reply, Chair::Empty)
+        | (Waiting::Permit | Waiting::Question | Waiting::Plan, _) => Passage::Through,
+    }
 }
 
 /// 通知を送るか。待ち始めた時に、iPhone が離れていれば送る。
@@ -533,7 +568,8 @@ pub fn notice(before: Status, after: Status, audience: Audience) -> Option<Waiti
         Status::Approval => Some(Waiting::Permit),
         Status::Question => Some(Waiting::Question),
         Status::Plan => Some(Waiting::Plan),
-        Status::Working | Status::Done | Status::Stopped | Status::Failed | Status::Idle => None,
+        Status::Done => Some(Waiting::Reply),
+        Status::Working | Status::Stopped | Status::Failed | Status::Idle => None,
     };
     match audience {
         Audience::Away => waiting.filter(|_| before != after),

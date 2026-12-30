@@ -31,3 +31,7 @@ def main : IO Unit := do
     for (a, after) in statuses do
       for (u, audience) in audiences do
         IO.println s!"notice {b} {a} {u} {if notice before after audience then "send" else "quiet"}"
+  for (a, after) in statuses do
+    for (c, seat) in [("taken", Chair.taken), ("empty", Chair.empty)] do
+      if waits after then
+        IO.println s!"told {a} {c} {if told after seat then "through" else "held"}"

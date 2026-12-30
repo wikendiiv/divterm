@@ -87,13 +87,39 @@ def waits : Status → Bool
   | .approval => true
   | .question => true
   | .plan => true
+  | .done => true
   | _ => false
+
+/-- Mac の前に、人がいるか。 -/
+inductive Chair where
+  | taken
+  | empty
+deriving DecidableEq
+
+/-- Mac を最後に触ってからの秒で、人がいるかを見る。`step.rs` の `chair` と同じ形。 -/
+def chair (idle : Nat) : Chair := if idle < 120 then .taken else .empty
+
+theorem chair_taken_when_recent (idle : Nat) (h : idle < 120) : chair idle = .taken := by
+  simp [chair, h]
+
+/-- 待ちを、本当に知らせるか。`step.rs` の `told` と同じ形。 -/
+def told (after : Status) (seat : Chair) : Bool :=
+  !(decide (after = .done) && decide (seat = .taken))
+
+/-- 許可・質問・計画は、Mac の前に人がいても知らせる。 -/
+theorem asks_always_told (after : Status) (seat : Chair) (h : after ≠ .done) :
+    told after seat = true := by
+  simp [told, h]
+
+/-- 回が終わった知らせは、Mac の前に人がいない時だけ。 -/
+theorem reply_only_when_empty : told .done .taken = false ∧ told .done .empty = true := by
+  simp [told]
 
 /-- 通知を送るか。`step.rs` の `notice` と同じ形。 -/
 def notice (before after : Status) (audience : Audience) : Bool :=
   waits after && decide (before ≠ after) && decide (audience = .away)
 
-/-- 通知は、人の答えを待つ時だけ。 -/
+/-- 通知は、人を待つ時だけ（答えを待つ時と、回が終わった時）。 -/
 theorem notice_only_when_waiting (before after : Status) (audience : Audience) :
     notice before after audience = true → waits after = true := by
   cases before <;> cases after <;> cases audience <;> simp [notice, waits]

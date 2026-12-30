@@ -3,7 +3,7 @@
 #![allow(clippy::disallowed_types)]
 
 use crate::step::{
-    AskKind, Audience, Choice, Grant, Passage, Seat, Status, gate, keys, notice, relay,
+    AskKind, Audience, Chair, Choice, Grant, Passage, Seat, Status, gate, keys, notice, relay, told,
 };
 
 const GRANTS: [(&str, Grant); 3] = [
@@ -56,6 +56,17 @@ pub fn print() {
             for (u, audience) in AUDIENCES {
                 let said = notice(before, after, audience).map_or("quiet", |_| "send");
                 println!("notice {b} {a} {u} {said}");
+            }
+        }
+    }
+    for (a, after) in STATUSES {
+        for (c, chair) in [("taken", Chair::Taken), ("empty", Chair::Empty)] {
+            if let Some(waiting) = notice(Status::Idle, after, Audience::Away) {
+                let said = match told(waiting, chair) {
+                    Passage::Through => "through",
+                    Passage::Held => "held",
+                };
+                println!("told {a} {c} {said}");
             }
         }
     }
