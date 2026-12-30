@@ -149,9 +149,9 @@ struct TermView: View {
     .padding(.horizontal, 6).padding(.vertical, 4).background(Ink.board)
   }
 
-  /// 鍵の帯。esc・⇥・ctrl・⌥｜← ↓ ↑ →｜書く・しまう。
+  /// 鍵の帯。esc・⇥・ctrl・⌥・⌘｜← ↓ ↑ →｜書く・しまう。
   private var bar: some View {
-    HStack(spacing: 6) {
+    HStack(spacing: 4) {
       pill {
         key("esc", says: "escape") { store.screen.send("\u{1b}") }
         cap("⇥", isOn: false).contentShape(Rectangle())
@@ -160,6 +160,7 @@ struct TermView: View {
           .accessibilityAddTraits(.isButton).accessibilityLabel("tab。長く押すと shift と tab")
         hold("ctrl", .control, says: "control。次の 1 字に効きます")
         hold("⌥", .option, says: "option。次の 1 字に効きます")
+        hold("⌘", .command, says: "command。次の 1 字に効きます")
       }
       pill {
         key("←", says: "左") { store.screen.arrow("D") }
@@ -176,7 +177,7 @@ struct TermView: View {
             _ = store.screen.view.becomeFirstResponder()
           }
         } label: {
-          Image(systemName: "square.and.pencil").frame(width: 32, height: 40)
+          Image(systemName: "square.and.pencil").frame(width: 28, height: 40)
             .foregroundStyle(isComposing ? Ink.blue : Ink.text)
         }
         .buttonStyle(.plain).accessibilityLabel("文を書いてから送る")
@@ -189,7 +190,7 @@ struct TermView: View {
             _ = store.screen.view.becomeFirstResponder()
           }
         } label: {
-          Image(systemName: "keyboard.chevron.compact.down").frame(width: 32, height: 40)
+          Image(systemName: "keyboard.chevron.compact.down").frame(width: 28, height: 40)
         }
         .buttonStyle(.plain).accessibilityLabel("鍵盤を、出す・しまう")
       }
@@ -199,13 +200,13 @@ struct TermView: View {
   }
 
   private func pill<Keys: View>(@ViewBuilder _ keys: () -> Keys) -> some View {
-    HStack(spacing: 0) { keys() }.padding(.horizontal, 4).background(Ink.face, in: Capsule())
+    HStack(spacing: 0) { keys() }.padding(.horizontal, 3).background(Ink.face, in: Capsule())
   }
 
   private func cap(_ text: String, isOn: Bool) -> some View {
     Text(text).font(.system(size: 14, weight: isOn ? .bold : .regular, design: .monospaced))
       .foregroundStyle(isOn ? Ink.floor : Ink.text)
-      .frame(minWidth: 32, minHeight: 32).padding(.horizontal, isOn ? 2 : 0)
+      .frame(minWidth: 28, minHeight: 32).padding(.horizontal, isOn ? 2 : 0)
       .background(isOn ? Ink.blue : .clear, in: Capsule()).frame(height: 40)
   }
 

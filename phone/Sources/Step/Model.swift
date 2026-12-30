@@ -180,6 +180,7 @@ enum Armed: Hashable, Sendable {
   case none
   case control
   case option
+  case command
 }
 
 struct Model: Sendable {

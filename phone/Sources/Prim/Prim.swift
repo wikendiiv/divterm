@@ -28,11 +28,14 @@ struct TermSize: Hashable, Sendable {
 struct Bytes: Hashable, Sendable {
   let data: Data
 
-  /// 押してある鍵を、次の 1 字に効かせる。control は上の 3 ビットを落とす。option は前に ESC を置く。
+  /// 押してある鍵を、次の 1 字に効かせる。control は上の 3 ビットを落とす。option は前に ESC を置く。command は、Mac のアプリと同じ CSI u の形。
   func armed(_ armed: Armed) -> Bytes {
     switch armed {
     case .none: return self
     case .option: return Bytes(data: Data([0x1b]) + data)
+    case .command:
+      guard data.count == 1, let byte = data.first else { return self }
+      return Bytes(data: Data("\u{1b}[\(byte);9u".utf8))
     case .control:
       guard data.count == 1, let byte = data.first, byte >= 0x40, byte < 0x7f else { return self }
       return Bytes(data: Data([byte & 0x1f]))
