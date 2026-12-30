@@ -107,10 +107,14 @@ pub enum Typed {
 pub enum Event {
     /// プラグインがつないだ。端末の中で動いていれば、その名前も言う。
     PluginJoined(Link, Word, Option<Word>),
+    /// プラグインが、会話の印を言った。再起動の後に、同じ会話で開き直すために覚える。
+    Resumable(Link, Word),
     PluginLeft(Link),
     /// 端末の預かり役と、つながった。
     ScreenJoined {
         pane: Link,
+        /// 端末の名前。預かり役の口の名前と同じ。
+        id: Word,
         name: Word,
         folder: Word,
         size: Size,
@@ -203,15 +207,26 @@ pub enum Send {
     Phone(Link, Note),
     /// 離れている iPhone に、待っていると知らせる。会話の文は入れない。
     Notify(Waiting, Word),
+    /// 預かり役に、中で動いている `claude` の会話の印を教える。`None` は、終わった。
+    Keeper(Link, Option<Word>),
     /// 端末に打つ。
     Screen(Link, Bytes),
+}
+
+/// `claude` が、どの端末の中で動いているか。
+#[derive(Clone, Debug)]
+enum Nest {
+    Loose,
+    In(Word),
+    /// 会話の印も分かっている。
+    Resumable(Word, Word),
 }
 
 #[derive(Clone, Debug)]
 struct Pane {
     link: Link,
     folder: Word,
-    inside: Option<Word>,
+    nest: Nest,
     doing: Doing,
     ended: Ended,
     asks: Vec<Ask>,
@@ -236,6 +251,7 @@ struct Phone {
 #[derive(Clone, Debug)]
 struct Screen {
     row: ScreenRow,
+    id: Word,
     past: Vec<Bytes>,
 }
 
@@ -332,7 +348,14 @@ impl Pane {
             folder: self.folder.clone(),
             status: self.status(),
             asks: self.asks.clone(),
-            inside: self.inside.clone(),
+            inside: self.inside().cloned(),
+        }
+    }
+
+    fn inside(&self) -> Option<&Word> {
+        match &self.nest {
+            Nest::Loose => None,
+            Nest::In(screen) | Nest::Resumable(screen, _) => Some(screen),
         }
     }
 
@@ -368,6 +391,20 @@ impl State {
 
     fn counted(&self) -> Vec<Send> {
         self.to_all(&Note::Phones(self.count()))
+    }
+
+    /// 会話の印を、その `claude` が動いている端末の預かり役に教える。
+    fn remind(&self) -> Vec<Send> {
+        let known = self.panes.iter().filter_map(|pane| match &pane.nest {
+            Nest::Resumable(screen, session) => Some((screen, session)),
+            Nest::Loose | Nest::In(_) => None,
+        });
+        known
+            .filter_map(|(id, session)| {
+                let screen = self.screens.iter().find(|screen| screen.id == *id)?;
+                Some(Send::Keeper(screen.row.pane, Some(session.clone())))
+            })
+            .collect()
     }
 
     fn list(&self) -> Note {
@@ -527,11 +564,24 @@ fn seated(state: State, link: Link, seat: Seat, grant: Grant) -> (State, Vec<Sen
 
 fn moved(state: State, event: Event) -> (State, Vec<Send>) {
     match event {
+        Event::Resumable(link, session) => {
+            let next = state.change(link, |pane| {
+                let nest = match pane.nest {
+                    Nest::Loose => Nest::Loose,
+                    Nest::In(screen) | Nest::Resumable(screen, _) => {
+                        Nest::Resumable(screen, session.clone())
+                    }
+                };
+                Pane { nest, ..pane }
+            });
+            let sends = next.remind();
+            (next, sends)
+        }
         Event::PluginJoined(link, folder, inside) => {
             let pane = Pane {
                 link,
                 folder,
-                inside,
+                nest: inside.map_or(Nest::Loose, Nest::In),
                 doing: Doing::Idle,
                 ended: Ended::Never,
                 asks: Vec::new(),
@@ -552,6 +602,9 @@ fn moved(state: State, event: Event) -> (State, Vec<Send>) {
             (next, sends)
         }
         Event::PluginLeft(link) => {
+            let gone = state.pane(link).and_then(Pane::inside).cloned();
+            let host = gone.and_then(|id| state.screens.iter().find(|screen| screen.id == id));
+            let forget = host.map(|screen| Send::Keeper(screen.row.pane, None));
             let panes = state
                 .panes
                 .into_iter()
@@ -567,7 +620,7 @@ fn moved(state: State, event: Event) -> (State, Vec<Send>) {
                 phones,
                 ..state
             };
-            let sends = next.rows_to_all();
+            let sends = next.rows_to_all().into_iter().chain(forget).collect();
             (next, sends)
         }
         Event::Told(link, news) => {
@@ -597,6 +650,7 @@ fn moved(state: State, event: Event) -> (State, Vec<Send>) {
         }
         Event::ScreenJoined {
             pane,
+            id,
             name,
             folder,
             size,
@@ -609,12 +663,17 @@ fn moved(state: State, event: Event) -> (State, Vec<Send>) {
             };
             let joined = Screen {
                 row,
+                id,
                 past: Vec::new(),
             };
             let others = state.screens.into_iter().filter(|old| old.row.pane != pane);
             let screens = others.chain([joined]).collect();
             let next = State { screens, ..state };
-            let sends = next.rows_to_all();
+            let sends = next
+                .rows_to_all()
+                .into_iter()
+                .chain(next.remind())
+                .collect();
             (next, sends)
         }
         Event::ScreenLeft(pane) => {

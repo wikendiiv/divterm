@@ -146,6 +146,7 @@ pub fn from_plugin(link: Link, line: &str) -> Option<Event> {
         };
         return Some(Event::ScreenJoined {
             pane: link,
+            id: word(screen, "pane")?,
             name: named("name")?,
             folder: named("folder")?,
             size: size_of(screen.get("size")?)?,
@@ -193,6 +194,18 @@ pub fn to_plugin(order: &Order) -> String {
         }
         Order::Answer(answer) => format!("{{\"answer\":{}}}", answer.text()),
     }
+}
+
+/// プラグインの挨拶に入っている、会話の印。
+pub fn session_of(line: &str) -> Option<Word> {
+    let value: Value = serde_json::from_str(line).ok()?;
+    let args = value.get("args")?;
+    let is_hello = args.get("type").and_then(Value::as_str) == Some("hello");
+    is_hello.then(|| word(args, "session")).flatten()
+}
+
+pub fn to_keeper(session: Option<&Word>) -> String {
+    json!({"claude": session.map(Word::text)}).to_string()
 }
 
 pub fn to_screen(bytes: &Bytes) -> String {

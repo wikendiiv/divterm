@@ -159,6 +159,7 @@ fn deliver(wires: &mut HashMap<Link, (Role, Wire)>, sends: Vec<Send>) {
             Send::Plugin(link, order) => (link, wire::to_plugin(&order)),
             Send::Phone(link, note) => (link, wire::to_phone(&note)),
             Send::Screen(link, bytes) => (link, wire::to_screen(&bytes)),
+            Send::Keeper(link, session) => (link, wire::to_keeper(session.as_ref())),
         };
         if let Some((_, wire)) = wires.get_mut(&link) {
             // 読む側が、切れたことに気づいて片付ける
@@ -202,14 +203,20 @@ fn serve() -> io::Result<()> {
             Came::Line(link, line) => wires
                 .get_mut(&link)
                 .into_iter()
-                .filter_map(|(role, wire)| {
+                .flat_map(|(role, wire)| {
                     let (now, event) = events(*role, link, line.trim_end());
                     // 合言葉の合わない相手とは、話さない
                     if now == Role::Stranger {
                         wire.close();
                     }
                     *role = now;
+                    let session = match now {
+                        Role::Plugin => wire::session_of(line.trim_end()),
+                        Role::Phone | Role::Stranger => None,
+                    };
                     event
+                        .into_iter()
+                        .chain(session.map(|session| Event::Resumable(link, session)))
                 })
                 .collect(),
             // こちら側の口は、プラグインも端末の預かり役も使う

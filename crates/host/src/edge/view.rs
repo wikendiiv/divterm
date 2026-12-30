@@ -120,6 +120,12 @@ pub fn list() -> io::Result<()> {
 
 /// 預かり役を、切り離して起こす。口ができるまで待つ。
 fn launch(name: &str, size: Size, order: &[String]) -> io::Result<()> {
+    let socket = place::panes()?.join(format!("{name}.sock"));
+    // もう動いていれば、そのまま使う。再起動の後に残った口は、消す
+    if UnixStream::connect(&socket).is_ok() {
+        return Ok(());
+    }
+    let _ = std::fs::remove_file(&socket);
     let mut keeper = Command::new(std::env::current_exe()?);
     keeper
         .arg("keep")
@@ -139,7 +145,6 @@ fn launch(name: &str, size: Size, order: &[String]) -> io::Result<()> {
         });
     }
     keeper.spawn()?;
-    let socket = place::panes()?.join(format!("{name}.sock"));
     for _ in 0..START_TRIES {
         if socket.exists() {
             return Ok(());

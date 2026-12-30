@@ -29,13 +29,32 @@ import Observation
     state.appendingPathComponent("panes/\(name.text).sock")
   }
 
+  /// 今、中のプログラムが動いている端末の名前。
+  private static func alive() -> Set<String> {
+    let process = Process()
+    let pipe = Pipe()
+    process.executableURL = cli
+    process.arguments = ["list"]
+    process.environment = ProcessInfo.processInfo.environment.merging(["HOME": home.path]) { $1 }
+    process.standardOutput = pipe
+    guard (try? process.run()) != nil else { return [] }
+    let said = pipe.fileHandleForReading.readDataToEndOfFile()
+    process.waitUntilExit()
+    return Set(String(decoding: said, as: UTF8.self).split(separator: "\n").map(String.init))
+  }
+
   /// 前の並びを読み、まだ動いているペインにつなぎ直す。
   func start() {
     let read = try? JSONDecoder().decode(Desk.self, from: Data(contentsOf: Self.saved))
     desk = read ?? Desk.start
+    let alive = Self.alive()
     for name in desk.panes {
-      if FileManager.default.fileExists(atPath: Self.socket(name).path) {
+      let record = Self.state.appendingPathComponent("panes/\(name.text).json")
+      if alive.contains(name.text) {
         attach(name)
+      } else if FileManager.default.fileExists(atPath: record.path) {
+        // Mac を再起動した後。控えから、同じフォルダ・同じ会話で起こし直す
+        spawn(name)
       } else {
         handle(.ended(name))
       }

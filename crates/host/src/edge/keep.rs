@@ -23,11 +23,114 @@ const PAST: usize = 256 << 10;
 const WRITE_WAIT: Duration = Duration::from_secs(5);
 const RETRY: Duration = Duration::from_secs(1);
 const DRAIN: Duration = Duration::from_millis(150);
+const SAVE_EVERY: Duration = Duration::from_secs(2);
+const READY_EVERY: Duration = Duration::from_millis(200);
+/// シェルが 1 行を待つまで、これだけ待つ。
+const READY_TRIES: u32 = 150;
+const PASTE_ON: &[u8] = b"\x1b[?2004h";
+const PASTE_OFF: &[u8] = b"\x1b[?2004l";
+const BEFORE: &[u8] = "\r\n\x1b[2m── ここまで、前の続き ──\x1b[0m\r\n".as_bytes();
+
+/// 会話の印は、英数字と `-`。シェルに打つので、ほかの字は通さない。
+fn is_session(session: &str) -> bool {
+    let is_plain = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'-';
+    (8..=64).contains(&session.len()) && session.bytes().all(is_plain)
+}
+
+/// 中のプログラムが、今いるフォルダ。
+fn folder_of(pid: libc::pid_t) -> Option<String> {
+    // SAFETY: 数と字の並びだけの構造体で、0 で埋めてよい。
+    let mut info: libc::proc_vnodepathinfo = unsafe { std::mem::zeroed() };
+    let size = libc::c_int::try_from(std::mem::size_of::<libc::proc_vnodepathinfo>()).ok()?;
+    // SAFETY: info は size の大きさで、書き込める。
+    let wrote = unsafe {
+        libc::proc_pidinfo(
+            pid,
+            libc::PROC_PIDVNODEPATHINFO,
+            0,
+            (&raw mut info).cast(),
+            size,
+        )
+    };
+    if wrote != size {
+        return None;
+    }
+    // SAFETY: 道は、NUL で終わる字の並びとして書かれる。
+    let path = unsafe { std::ffi::CStr::from_ptr(info.pvi_cdir.vip_path.as_ptr().cast()) };
+    path.to_str()
+        .ok()
+        .filter(|path| !path.is_empty())
+        .map(str::to_owned)
+}
+
+/// 再起動の後に戻すための控え。フォルダ・会話の印・命令と、画面。
+fn save(keeper: &Keeper, order: &[String], record: &std::path::Path, log: &std::path::Path) {
+    let mut told = String::new();
+    loop {
+        thread::sleep(SAVE_EVERY);
+        let (session, past) = {
+            let mut shared = keeper.lock();
+            let is_dirty = shared.saved == Saved::Dirty;
+            let past = is_dirty.then(|| shared.past.iter().copied().collect::<Vec<u8>>());
+            shared.saved = Saved::Clean;
+            (shared.session.clone(), past)
+        };
+        let now = json!({"folder": folder_of(keeper.child), "session": session, "order": order})
+            .to_string();
+        if now != told && place::write_private(record, &now).is_ok() {
+            told = now;
+        }
+        if let Some(past) = past {
+            let _ = place::write_private_bytes(log, &past);
+        }
+    }
+}
+
+/// シェルが 1 行を待っていると確かめてから、`claude` を同じ会話で開き直す。
+/// 4 つが全部そろった時だけ打つ：貼り付けの印が入、ECHO が切、ICANON が切、前面の組にいるのがシェルだけ。
+fn resume(keeper: &Keeper, session: &str) {
+    for _ in 0..READY_TRIES {
+        thread::sleep(READY_EVERY);
+        // SAFETY: 数だけの構造体で、0 で埋めてよい。
+        let mut modes: libc::termios = unsafe { std::mem::zeroed() };
+        let master = keeper.master.as_raw_fd();
+        // SAFETY: master は開いた PTY で、modes は書き込める。
+        let (read, front) = unsafe {
+            (
+                libc::tcgetattr(master, &raw mut modes),
+                libc::tcgetpgrp(master),
+            )
+        };
+        let is_quiet = read == 0 && modes.c_lflag & (libc::ECHO | libc::ICANON) == 0;
+        if is_quiet && front == keeper.child && keeper.lock().paste == Paste::On {
+            let _ = (&keeper.master).write_all(format!("claude --resume {session}\r").as_bytes());
+            return;
+        }
+    }
+}
 
 struct Shared {
     past: VecDeque<u8>,
     size: Size,
     clients: Vec<UnixStream>,
+    /// 中で動いている `claude` の会話の印。
+    session: Option<String>,
+    /// 貼り付けの印（2004）が入か。シェルが 1 行を待っている目安。
+    paste: Paste,
+    saved: Saved,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Paste {
+    On,
+    Off,
+}
+
+/// 控えに、まだ書いていない出力があるか。
+#[derive(Clone, Copy, PartialEq)]
+enum Saved {
+    Clean,
+    Dirty,
 }
 
 struct Keeper {
@@ -36,6 +139,8 @@ struct Keeper {
     master: File,
     name: String,
     folder: String,
+    /// 口の名前。
+    id: String,
 }
 
 impl Keeper {
@@ -44,7 +149,7 @@ impl Keeper {
     }
 
     fn hello(&self, size: Size) -> String {
-        json!({"screen": {"name": self.name, "folder": self.folder, "size": wire::size_json(size)}})
+        json!({"screen": {"pane": self.id, "name": self.name, "folder": self.folder, "size": wire::size_json(size)}})
             .to_string()
     }
 }
@@ -111,6 +216,12 @@ fn listen(keeper: &Keeper, stream: &UnixStream) {
         if let Some(bytes) = value.get("in").and_then(wire::bytes_of) {
             let _ = (&keeper.master).write_all(bytes.raw());
         }
+        if let Some(claude) = value.get("claude") {
+            let session = claude.as_str().filter(|session| is_session(session));
+            let mut shared = keeper.lock();
+            shared.session = session.map(str::to_owned);
+            shared.saved = Saved::Dirty;
+        }
         if value.get("close").is_some() {
             // 窓を閉じた時と同じ合図を、中のプログラムの組に送る
             // SAFETY: kill はメモリに触らない。child は、自分が起こした組の頭。
@@ -151,6 +262,11 @@ fn print(keeper: &Keeper) {
             break;
         };
         let mut shared = keeper.lock();
+        // 境目で切れた印は見落とすが、次の 1 行でまた来る
+        let has = |mark: &[u8]| read.windows(mark.len()).any(|part| part == mark);
+        let is_on = (shared.paste == Paste::On || has(PASTE_ON)) && !has(PASTE_OFF);
+        shared.paste = if is_on { Paste::On } else { Paste::Off };
+        shared.saved = Saved::Dirty;
         shared.past.extend(read);
         let over = shared.past.len().saturating_sub(PAST);
         shared.past.drain(..over);
@@ -178,7 +294,28 @@ pub fn keep(rest: &[String]) -> io::Result<()> {
         .map_or((shell.as_str(), &[][..]), |(first, more)| {
             (first.as_str(), more)
         });
-    let folder = std::env::current_dir()?;
+    let panes = place::panes()?;
+    let (record, log) = (
+        panes.join(format!("{name}.json")),
+        panes.join(format!("{name}.log")),
+    );
+    // 前の控えがあれば、再起動の後。同じフォルダで始め、前の画面を先に見せる
+    let former: Option<serde_json::Value> = std::fs::read_to_string(&record)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok());
+    let kept = |key: &str| {
+        former
+            .as_ref()
+            .and_then(|former| former.get(key)?.as_str().map(str::to_owned))
+    };
+    let folder = kept("folder")
+        .map(std::path::PathBuf::from)
+        .filter(|folder| folder.is_dir());
+    let folder = folder.map_or_else(std::env::current_dir, Ok)?;
+    let pending = kept("session").filter(|session| is_session(session));
+    let before: VecDeque<u8> = std::fs::read(&log)
+        .map(|past| past.into_iter().chain(BEFORE.iter().copied()).collect())
+        .unwrap_or_default();
     let short = |path: &str| path.rsplit('/').next().unwrap_or(path).to_owned();
 
     let (master, slave) = open_pty(size)?;
@@ -186,6 +323,7 @@ pub fn keep(rest: &[String]) -> io::Result<()> {
     child
         .args(args)
         .env("TERM", "xterm-256color")
+        .current_dir(&folder)
         .env("DIVTERM_NEXT_PANE", name)
         // この中で始めた claude は、何も付けなくても iPhone から見える
         .env("CLAUDE_CODE_PLUGIN_DIRS", place::lay_plugin()?)
@@ -206,16 +344,20 @@ pub fn keep(rest: &[String]) -> io::Result<()> {
 
     let keeper = Arc::new(Keeper {
         shared: Mutex::new(Shared {
-            past: VecDeque::new(),
+            past: before,
             size,
             clients: Vec::new(),
+            session: None,
+            paste: Paste::Off,
+            saved: Saved::Clean,
         }),
         child: libc::pid_t::try_from(child.id()).map_err(io::Error::other)?,
         master: File::from(master),
         name: short(program),
         folder: short(&folder.to_string_lossy()),
+        id: name.clone(),
     });
-    let socket = place::panes()?.join(format!("{name}.sock"));
+    let socket = panes.join(format!("{name}.sock"));
     let _ = std::fs::remove_file(&socket);
     let listener = UnixListener::bind(&socket)?;
 
@@ -239,8 +381,19 @@ pub fn keep(rest: &[String]) -> io::Result<()> {
         }
     });
 
+    let saving = Arc::clone(&keeper);
+    let (order, kept_record, kept_log) = (order.to_vec(), record.clone(), log.clone());
+    thread::spawn(move || save(&saving, &order, &kept_record, &kept_log));
+    if let Some(session) = pending {
+        let resuming = Arc::clone(&keeper);
+        thread::spawn(move || resume(&resuming, &session));
+    }
+
     let _ = child.wait();
     thread::sleep(DRAIN);
-    let _ = std::fs::remove_file(&socket);
+    // 中のプログラムが終わった。控えも消す。Mac の終了で止められた時は、ここに来ないので、控えが残る
+    for gone in [&socket, &record, &log] {
+        let _ = std::fs::remove_file(gone);
+    }
     Ok(())
 }

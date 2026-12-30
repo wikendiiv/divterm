@@ -60,6 +60,20 @@ pub fn write_private(path: &Path, text: &str) -> io::Result<()> {
     file.write_all(text.as_bytes())
 }
 
+/// 持ち主だけが読めるファイルを、入れ替える。途中で止まっても、前のものが残る。
+pub fn write_private_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    use std::io::Write;
+    let fresh = path.with_extension("new");
+    let _ = fs::remove_file(&fresh);
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&fresh)?;
+    file.write_all(bytes)?;
+    fs::rename(&fresh, path)
+}
+
 /// 端末の預かり役が待つ口を置く所。
 pub fn panes() -> io::Result<PathBuf> {
     made(state()?.join("panes"))
