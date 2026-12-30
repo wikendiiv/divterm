@@ -135,7 +135,11 @@ fn tailnet() -> Option<IpAddr> {
 
 fn events(role: Role, link: Link, line: &str) -> (Role, Option<Event>) {
     match role {
-        Role::Plugin => (role, wire::from_plugin(link, line)),
+        // PC のアプリは、こちら側の口から来て、iPhone と同じ知らせを受ける
+        Role::Plugin => match wire::from_plugin(link, line) {
+            Some(Event::DeskJoined(desk)) => (Role::Phone, Some(Event::DeskJoined(desk))),
+            event => (role, event),
+        },
         Role::Phone => (role, wire::from_phone(link, line)),
         Role::Stranger => match wire::token_of(line).and_then(|token| pair::grant_of(&token)) {
             Some(grant) => (Role::Phone, Some(Event::PhoneJoined(link, grant))),
@@ -266,7 +270,8 @@ fn plugin() -> io::Result<()> {
         .as_ref()
         .and_then(|path| path.file_name())
         .map(|name| name.to_string_lossy().into_owned());
-    let hello = serde_json::json!({"hello": {"folder": name}});
+    let pane = std::env::var("DIVTERM_NEXT_PANE").ok();
+    let hello = serde_json::json!({"hello": {"folder": name, "pane": pane}});
     stream.write_all(format!("{hello}\n").as_bytes())?;
     let mut back = stream.try_clone()?;
     thread::spawn(move || {

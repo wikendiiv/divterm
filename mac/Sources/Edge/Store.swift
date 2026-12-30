@@ -2,11 +2,18 @@ import AppKit
 import Foundation
 import Observation
 
+/// 終わりの知らせが、どのつながりのものかを見分けるための入れ物。
+@MainActor private final class LinkBox {
+  weak var link: KeeperLink?
+}
+
 /// 状態を持つ、ただ 1 つの所。出来事を `reduce` に渡し、頼まれたことをする。
 @MainActor @Observable final class Store {
   private(set) var desk = Desk.start
   private(set) var sessions: [PaneName: Session] = [:]
   private(set) var trouble = ""
+  private(set) var board = Board.empty
+  private var host: KeeperLink?
   private var count = 0
 
   /// 試す時は、別の置き場にできる。
@@ -34,6 +41,7 @@ import Observation
       }
     }
     if let focus = desk.tab?.focus { focusSoon(focus) }
+    listen()
     // 押したペインを、打つ先にする
     NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
       let hit = event.window?.contentView?.hitTest(event.locationInWindow)
@@ -79,6 +87,77 @@ import Observation
       case .focus(let name): focusSoon(name)
       }
     }
+  }
+
+  /// サーバーから、`claude` の様子と使用量を聞く。切れたら、つなぎ直す。
+  private func listen() {
+    let socket = Self.state.appendingPathComponent("host.sock")
+    let box = LinkBox()
+    let made = KeeperLink(
+      socket: socket,
+      onLine: { [weak self] value in
+        let heard = Self.heard(value)
+        Task { @MainActor in
+          guard let self else { return }
+          self.board = heard(self.board)
+        }
+      },
+      onEnd: { [weak self] in
+        Task { @MainActor in
+          // 古いつながりの終わりで、今のつながりを切らない
+          guard let self, self.host === box.link else { return }
+          self.host = nil
+          try? await Task.sleep(for: .seconds(2))
+          if self.host == nil { self.listen() }
+        }
+      })
+    box.link = made
+    host = made
+    made.start()
+    made.send(["desk": true])
+  }
+
+  private nonisolated static func work(_ word: String?) -> Work {
+    switch word {
+    case "working": .working
+    case "approval", "question", "plan": .waiting
+    case "done": .done
+    case "stopped": .stopped
+    case "failed": .failed
+    default: .idle
+    }
+  }
+
+  /// 1 行を、最下部と一覧の書き換えに訳す。
+  private nonisolated static func heard(_ value: [String: Any]) -> @Sendable (Board) -> Board {
+    if let rows = value["panes"] as? [[String: Any]] {
+      let pairs = rows.compactMap { row -> (PaneName, Work)? in
+        guard let name = (row["inside"] as? String).flatMap(PaneName.init(text:)) else {
+          return nil
+        }
+        return (name, work(row["status"] as? String))
+      }
+      let works = Dictionary(pairs) { first, _ in first }
+      return { $0.with(works: works) }
+    }
+    if let usage = value["usage"] as? [String: Any] {
+      let used = { (key: String) -> String in
+        let part = (usage[key] as? [String: Any])?["used"] as? NSNumber
+        return part.map { "\($0.intValue)%" } ?? "—"
+      }
+      let text = "C \(used("five_hour"))·\(used("seven_day"))"
+      return { $0.with(usage: Label(text: text)) }
+    }
+    if let vitals = value["host"] as? [String: Any] {
+      let number = { (key: String) in (vitals[key] as? NSNumber)?.intValue ?? 0 }
+      let used = number("memUsed")
+      let text = "CPU \(number("cpu"))%  MEM \(used / 10).\(used % 10)/\(number("memTotal") / 10)G"
+      return { $0.with(vitals: Label(text: text)) }
+    }
+    if let phones = (value["phones"] as? NSNumber)?.intValue {
+      return { $0.with(phones: Label(text: "iPhone \(phones)")) }
+    }
+    return { $0 }
   }
 
   /// まだ使っていない、ペインの名前。

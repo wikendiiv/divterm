@@ -7,6 +7,22 @@ use std::num::NonZeroU64;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Link(NonZeroU64);
 
+/// つながっているものの数。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Count(usize);
+
+impl Count {
+    #[must_use]
+    pub fn of<Item>(items: impl Iterator<Item = Item>) -> Count {
+        Count(items.count())
+    }
+
+    #[must_use]
+    pub fn number(self) -> usize {
+        self.0
+    }
+}
+
 /// 回の番号。プラグインごとに 1 から始まるので、会話と組にして使う。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TurnNumber(NonZeroU64);

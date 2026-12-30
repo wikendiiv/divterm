@@ -74,6 +74,19 @@ struct SidebarView: View {
     .frame(width: 190).background(Ink.board)
   }
 
+  /// `claude` の様子の印。`claude` が動いていないペインには、付けない。
+  @ViewBuilder private func mark(_ work: Work?) -> some View {
+    switch work {
+    case .working: Text("●").foregroundStyle(Ink.blue)
+    case .waiting: Text("!").fontWeight(.bold).foregroundStyle(Ink.peach)
+    case .done: Text("✓").foregroundStyle(Ink.green)
+    case .stopped: Text("■").foregroundStyle(Ink.dim)
+    case .failed: Text("×").foregroundStyle(Ink.red)
+    case .idle: Text("○").foregroundStyle(Ink.dim)
+    case .none: EmptyView()
+    }
+  }
+
   private func row(space: Space, tab: Tab, name: PaneName, isFront: Bool) -> some View {
     let session = store.sessions[name]
     let isHere = isFront && space.front == .tab(tab.id) && tab.focus == name
@@ -85,6 +98,7 @@ struct SidebarView: View {
       store.handle(.stepPane(.previous))
     } label: {
       HStack(spacing: 6) {
+        mark(store.board.works[name])
         Text(session?.folder.text ?? "…").foregroundStyle(isHere ? Ink.text : Ink.mid)
         Text(session?.program.text ?? "").foregroundStyle(Ink.dim)
         Spacer()
@@ -141,6 +155,9 @@ struct DeskView: View {
           }
         }
         HStack(spacing: 12) {
+          Text(store.board.usage.text)
+          Text(store.board.vitals.text).foregroundStyle(Ink.mid)
+          Text(store.board.phones.text).foregroundStyle(Ink.mid)
           Text("ペイン \(desk.panes.count)").foregroundStyle(Ink.dim)
           Text(store.trouble).foregroundStyle(Ink.peach)
           Spacer()

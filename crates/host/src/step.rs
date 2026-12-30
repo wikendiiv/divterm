@@ -1,7 +1,7 @@
 //! サーバーの遷移。プラグインと iPhone から来たことを受けて、次の状態と、送るものを返す。
 //! 決まりは `Proofs/Host.lean` で証明する。
 
-use crate::prim::{Bytes, CallId, Json, Link, Size, TurnNumber, Word};
+use crate::prim::{Bytes, CallId, Count, Json, Link, Size, TurnNumber, Word};
 
 /// その iPhone に許したこと。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -105,7 +105,8 @@ pub enum Typed {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
-    PluginJoined(Link, Word),
+    /// プラグインがつないだ。端末の中で動いていれば、その名前も言う。
+    PluginJoined(Link, Word, Option<Word>),
     PluginLeft(Link),
     /// 端末の預かり役と、つながった。
     ScreenJoined {
@@ -130,6 +131,8 @@ pub enum Event {
     /// Mac の CPU とメモリ。
     Felt(Json),
     PhoneJoined(Link, Grant),
+    /// PC のアプリがつないだ。見るだけで、通知を止めない。
+    DeskJoined(Link),
     PhoneLeft(Link),
     Watched {
         phone: Link,
@@ -166,6 +169,8 @@ pub struct Row {
     pub folder: Word,
     pub status: Status,
     pub asks: Vec<Ask>,
+    /// この `claude` が中で動いている、端末の名前。
+    pub inside: Option<Word>,
 }
 
 /// 一覧に出す端末。
@@ -188,6 +193,8 @@ pub enum Note {
     Chat(Link, Message),
     Usage(Json),
     Vitals(Json),
+    /// つながっている iPhone の数。
+    Phones(Count),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -204,6 +211,7 @@ pub enum Send {
 struct Pane {
     link: Link,
     folder: Word,
+    inside: Option<Word>,
     doing: Doing,
     ended: Ended,
     asks: Vec<Ask>,
@@ -211,9 +219,16 @@ struct Pane {
     tail: Option<Tail>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Seat {
+    Phone,
+    Desk,
+}
+
 #[derive(Clone, Copy, Debug)]
 struct Phone {
     link: Link,
+    seat: Seat,
     grant: Grant,
     watching: Option<Link>,
 }
@@ -317,6 +332,7 @@ impl Pane {
             folder: self.folder.clone(),
             status: self.status(),
             asks: self.asks.clone(),
+            inside: self.inside.clone(),
         }
     }
 
@@ -343,6 +359,15 @@ impl State {
 
     fn rows_to_all(&self) -> Vec<Send> {
         self.to_all(&self.list())
+    }
+
+    /// つながっている iPhone の数。PC のアプリは数えない。
+    fn count(&self) -> Count {
+        Count::of(self.phones.iter().filter(|phone| phone.seat == Seat::Phone))
+    }
+
+    fn counted(&self) -> Vec<Send> {
+        self.to_all(&Note::Phones(self.count()))
     }
 
     fn list(&self) -> Note {
@@ -462,7 +487,7 @@ pub fn step(state: State, event: Event) -> (State, Vec<Send>) {
         .map(|pane| (pane.link, pane.status()))
         .collect();
     let (next, sends) = moved(state, event);
-    let audience = if next.phones.is_empty() {
+    let audience = if next.count().number() == 0 {
         Audience::Away
     } else {
         Audience::Present
@@ -480,12 +505,33 @@ pub fn step(state: State, event: Event) -> (State, Vec<Send>) {
     (next, all)
 }
 
+/// iPhone か PC のアプリが、つないだ。今の様子を、ひととおり送る。
+fn seated(state: State, link: Link, seat: Seat, grant: Grant) -> (State, Vec<Send>) {
+    let phone = Phone {
+        link,
+        seat,
+        grant,
+        watching: None,
+    };
+    let others = state.phones.into_iter().filter(|old| old.link != link);
+    let phones = others.chain([phone]).collect();
+    let next = State { phones, ..state };
+    let usage = next.usage.clone().map(Note::Usage);
+    let vitals = next.vitals.clone().map(Note::Vitals);
+    let known = usage.into_iter().chain(vitals);
+    let notes = [Note::Hello(grant), next.list()].into_iter().chain(known);
+    let hello = notes.map(|note| Send::Phone(link, note));
+    let sends = hello.chain(next.counted()).collect();
+    (next, sends)
+}
+
 fn moved(state: State, event: Event) -> (State, Vec<Send>) {
     match event {
-        Event::PluginJoined(link, folder) => {
+        Event::PluginJoined(link, folder, inside) => {
             let pane = Pane {
                 link,
                 folder,
+                inside,
                 doing: Doing::Idle,
                 ended: Ended::Never,
                 asks: Vec::new(),
@@ -627,33 +673,17 @@ fn moved(state: State, event: Event) -> (State, Vec<Send>) {
                 sends,
             )
         }
-        Event::PhoneJoined(link, grant) => {
-            let phone = Phone {
-                link,
-                grant,
-                watching: None,
-            };
-            let phones = state
-                .phones
-                .into_iter()
-                .filter(|old| old.link != link)
-                .chain([phone])
-                .collect();
-            let next = State { phones, ..state };
-            let usage = next.usage.clone().map(Note::Usage);
-            let vitals = next.vitals.clone().map(Note::Vitals);
-            let known = usage.into_iter().chain(vitals);
-            let notes = [Note::Hello(grant), next.list()].into_iter().chain(known);
-            let sends = notes.map(|note| Send::Phone(link, note)).collect();
-            (next, sends)
-        }
+        Event::DeskJoined(link) => seated(state, link, Seat::Desk, Grant::Read),
+        Event::PhoneJoined(link, grant) => seated(state, link, Seat::Phone, grant),
         Event::PhoneLeft(link) => {
             let phones = state
                 .phones
                 .into_iter()
                 .filter(|phone| phone.link != link)
                 .collect();
-            (State { phones, ..state }, Vec::new())
+            let next = State { phones, ..state };
+            let sends = next.counted();
+            (next, sends)
         }
         Event::Watched { phone, pane } => {
             let watch = |each: Phone| {

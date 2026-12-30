@@ -126,10 +126,18 @@ pub fn from_plugin(link: Link, line: &str) -> Option<Event> {
             .get("folder")
             .and_then(Value::as_str)
             .unwrap_or("claude");
+        let inside = hello
+            .get("pane")
+            .and_then(Value::as_str)
+            .and_then(Word::new);
         return Some(Event::PluginJoined(
             link,
             Word::cut(name).or_else(|| Word::new("claude"))?,
+            inside,
         ));
+    }
+    if value.get("desk").is_some() {
+        return Some(Event::DeskJoined(link));
     }
     if let Some(screen) = value.get("screen") {
         let named = |key: &str| {
@@ -290,7 +298,8 @@ fn list(items: impl Iterator<Item = String>) -> String {
 
 fn row(row: &Row) -> String {
     let asks = list(row.asks.iter().map(|ask| ask.body.text().to_owned()));
-    let head = json!({"id": row.pane.number(), "space": "claude", "tab": row.folder.text(), "label": "Claude", "kind": "agent", "status": status_word(row.status)});
+    let inside = row.inside.as_ref().map(Word::text);
+    let head = json!({"inside": inside, "id": row.pane.number(), "space": "claude", "tab": row.folder.text(), "label": "Claude", "kind": "agent", "status": status_word(row.status)});
     let head = head.to_string();
     format!("{},\"asks\":{asks}}}", head.trim_end_matches('}'))
 }
@@ -341,5 +350,6 @@ pub fn to_phone(note: &Note) -> String {
         Note::Chat(pane, message) => chat(*pane, message),
         Note::Usage(usage) => format!("{{\"usage\":{}}}", usage.text()),
         Note::Vitals(vitals) => format!("{{\"host\":{}}}", vitals.text()),
+        Note::Phones(count) => json!({"phones": count.number()}).to_string(),
     }
 }

@@ -13,6 +13,8 @@ enum Ink {
   static let dim = SwiftUI.Color(hex: 0x9399b2)
   static let blue = SwiftUI.Color(hex: 0x89b4fa)
   static let peach = SwiftUI.Color(hex: 0xfab387)
+  static let green = SwiftUI.Color(hex: 0xa6e3a1)
+  static let red = SwiftUI.Color(hex: 0xf38ba8)
 
   /// 端末の 16 色（Catppuccin Mocha）。
   static let palette: [SwiftTerm.Color] = [

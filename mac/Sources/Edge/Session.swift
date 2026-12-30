@@ -25,6 +25,9 @@ final class KeeperLink: @unchecked Sendable {
     connection.stateUpdateHandler = { [weak self] state in
       switch state {
       case .failed, .cancelled: self?.onEnd()
+      // 口がまだない時は、待ち続けずに、終わりにする。つなぎ直すのは、呼んだ側
+      case .waiting:
+        self?.connection.cancel()
       default: break
       }
     }
