@@ -100,8 +100,6 @@ extension Store {
       "HOME": Self.home.path, "PATH": path, "HERDR_ENV": "1",
       "HERDR_SOCKET_PATH": Self.state.appendingPathComponent("herdr.sock").path,
       "HERDR_BIN_PATH": tools.appendingPathComponent("herdr").path,
-      // 控えの置き場が決まっていない道具が、普段の置き場（~/.local/state）に落ちないように
-      "XDG_STATE_HOME": Self.state.appendingPathComponent("scripts").path,
     ]
     return chosen.merging(fixed) { $1 }.merging(places.compactMapValues { $0 }) { $1 }
   }
@@ -296,7 +294,11 @@ extension Store {
         if manners.compat == .on, let line = manners.status?.text {
           let env = toolEnv(space: desk.space?.id, tab: desk.tab?.id, pane: desk.tab?.focus)
             .merging(
-              ["HERDR_ACTIVE_WORKSPACE_ID": desk.space.map { "s\($0.id.number)" } ?? ""]) { $1 }
+              [
+                "HERDR_ACTIVE_WORKSPACE_ID": desk.space.map { "s\($0.id.number)" } ?? "",
+                // この命令には、控えの置き場が渡らない。普段の置き場（~/.local/state）に落とさない
+                "XDG_STATE_HOME": Self.state.appendingPathComponent("scripts").path,
+              ]) { $1 }
           let said = await Task.detached { Self.shell(line, env: env) }.value
           status = Label(text: said)
         } else {
