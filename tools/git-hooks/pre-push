@@ -1,0 +1,32 @@
+#!/usr/bin/python3 -I
+"""公開のリポジトリに出す前に、秘密とメールを見る。出したものは取り消せない。"""
+import re
+import subprocess
+import sys
+
+SAFE = re.compile(r"@users\.noreply\.github\.com$|^noreply@(anthropic|github)\.com$|@example\.(com|org)$")
+MAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
+SECRET = re.compile(r"\b(?:gh[pousr]_|github_pat_|sk-ant-|xox[abp]-|AKIA)[A-Za-z0-9_-]{12,}|BEGIN [A-Z ]*PRIVATE KEY|/Users/[a-z]")
+NONE = "0" * 40
+
+
+def git(*words):
+    return subprocess.run(["git", *words], capture_output=True, text=True, errors="replace", check=True).stdout
+
+
+bad = []
+for row in sys.stdin.read().splitlines():
+    _, new, _, old = row.split()
+    if new == NONE:
+        continue
+    span = [new, "--not", "--remotes"] if old == NONE else [f"{old}..{new}"]
+    for commit in git("rev-list", *span).split():
+        said = git("show", "--format=%ae%n%ce%n%B", "--unified=0", commit, "--", ".", ":!vendor")
+        lines = [line for line in said.splitlines() if not line.startswith("-")]
+        for line in lines:
+            mails = [mail for mail in MAIL.findall(line) if not SAFE.search(mail)]
+            if mails or SECRET.search(line):
+                bad.append(f"{commit[:7]}：{line.strip()[:60]}")
+if bad:
+    print("公開してはいけないものが入っています。\n" + "\n".join(bad[:20]), file=sys.stderr)
+    sys.exit(1)
