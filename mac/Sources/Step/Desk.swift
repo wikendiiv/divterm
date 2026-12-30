@@ -96,6 +96,9 @@ enum DeskEvent: Sendable {
   case newSpace
   case stepPane(Way)
   case stepTab(Way)
+  case stepSpace(Way)
+  case tabAt(Ordinal)
+  case spaceAt(Ordinal)
 }
 
 enum DeskEffect: Hashable, Sendable {
@@ -209,5 +212,13 @@ func reduce(_ desk: Desk, _ event: DeskEvent) -> (Desk, [DeskEffect]) {
   case .stepTab(let way):
     guard let tab = space.tab else { return (desk, []) }
     return reduce(desk, .pickedTab(stepped(space.tabs.map(\.id), from: tab.id, way)))
+  case .stepSpace(let way):
+    return reduce(desk, .pickedSpace(stepped(desk.spaces.map(\.id), from: space.id, way)))
+  case .tabAt(let at):
+    guard space.tabs.indices.contains(at.number - 1) else { return (desk, []) }
+    return reduce(desk, .pickedTab(space.tabs[at.number - 1].id))
+  case .spaceAt(let at):
+    guard desk.spaces.indices.contains(at.number - 1) else { return (desk, []) }
+    return reduce(desk, .pickedSpace(desk.spaces[at.number - 1].id))
   }
 }

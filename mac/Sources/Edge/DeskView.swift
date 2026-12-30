@@ -140,7 +140,7 @@ struct DeskView: View {
   var body: some View {
     let desk = store.desk
     HStack(spacing: 0) {
-      SidebarView(store: store)
+      if store.showsSidebar { SidebarView(store: store) }
       VStack(spacing: 0) {
         if let space = desk.space {
           TabBarView(store: store, space: space)

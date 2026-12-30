@@ -13,6 +13,9 @@ import Observation
   private(set) var sessions: [PaneName: Session] = [:]
   private(set) var trouble = ""
   private(set) var board = Board.empty
+  private(set) var showsSidebar = true
+  private var keymap = Keymap.standard
+  private var lead: KeyStroke?
   private var host: KeeperLink?
   private var count = 0
 
@@ -61,6 +64,10 @@ import Observation
     }
     if let focus = desk.tab?.focus { focusSoon(focus) }
     listen()
+    readConfig()
+    NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+      self?.pressed(event) == .some(true) ? nil : event
+    }
     // 押したペインを、打つ先にする
     NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
       let hit = event.window?.contentView?.hitTest(event.locationInWindow)
@@ -105,6 +112,87 @@ import Observation
       case .close(let name): sessions[name]?.close()
       case .focus(let name): focusSoon(name)
       }
+    }
+  }
+
+  /// 今の DivTerm の設定ファイルを、そのまま読む。書き換えない。知らない行は、飛ばす。
+  private func readConfig() {
+    let path = Self.home.appendingPathComponent(".config/divterm/config")
+    let text = (try? String(contentsOf: path, encoding: .utf8)) ?? ""
+    let values = text.split(whereSeparator: \.isNewline).compactMap { line -> Label? in
+      let parts = line.split(separator: "=", maxSplits: 1).map {
+        $0.trimmingCharacters(in: .whitespaces)
+      }
+      guard parts.count == 2, parts[0] == "keybind" else { return nil }
+      return Label(text: parts[1])
+    }
+    let readings = values.map(reading)
+    keymap = readings.reduce(Keymap.standard) { $0.applying($1) }
+    let unknown = readings.filter { if case .unknown = $0 { true } else { false } }.count
+    trouble = unknown == 0 ? "" : "設定：まだない操作 \(unknown) 行を飛ばしました"
+  }
+
+  private static let special: [UInt16: String] = [
+    36: "enter", 76: "enter", 48: "tab", 53: "escape", 49: "space", 51: "backspace", 117: "delete",
+    123: "left", 124: "right", 125: "down", 126: "up", 115: "home", 119: "end", 116: "page_up",
+    121: "page_down",
+  ]
+
+  /// 押し方の、読み方の候補。記号は、配列によって Shift で出るキーが違うので、出た字でも照らす。
+  private static func strokes(_ event: NSEvent) -> [KeyStroke] {
+    let flags = event.modifierFlags
+    let pairs: [(NSEvent.ModifierFlags, Mods)] = [
+      (.control, .control), (.option, .option), (.shift, .shift), (.command, .command),
+    ]
+    let mods = pairs.filter { flags.contains($0.0) }.reduce(Mods()) { $0.union($1.1) }
+    if let name = special[event.keyCode].flatMap(KeyName.init(text:)) {
+      return [KeyStroke(mods: mods, key: name)]
+    }
+    let plain = event.charactersIgnoringModifiers.flatMap { KeyName(text: $0.lowercased()) }
+    let base = event.characters(byApplyingModifiers: []).flatMap { KeyName(text: $0) }
+    let based = base.map { KeyStroke(mods: mods, key: $0) }
+    let shifted = plain.map { KeyStroke(mods: mods.subtracting(.shift), key: $0) }
+    return [based, shifted].compactMap { $0 }
+  }
+
+  /// 押したキーを、アプリで受けたか。受けなければ、中のプログラムに渡る。
+  private func pressed(_ event: NSEvent) -> Bool {
+    let resolution = keymap.resolve(Self.strokes(event), after: lead)
+    lead = nil
+    switch resolution {
+    case .pass: return false
+    case .ignore: return true
+    case .lead(let stroke):
+      lead = stroke
+      return true
+    case .action(let action):
+      perform(action)
+      return true
+    }
+  }
+
+  func perform(_ action: Action) {
+    let opening = { (event: (PaneName) -> DeskEvent) in
+      if let name = self.fresh() { self.handle(event(name)) }
+    }
+    switch action {
+    case .splitRight: opening { .split(.side, $0) }
+    case .splitDown: opening { .split(.stack, $0) }
+    case .newTab: opening { .newTab($0) }
+    case .nextPane: handle(.stepPane(.next))
+    case .previousPane: handle(.stepPane(.previous))
+    case .closePane: handle(.close)
+    case .nextTab: handle(.stepTab(.next))
+    case .previousTab: handle(.stepTab(.previous))
+    case .tabAt(let at): handle(.tabAt(at))
+    case .newSpace: handle(.newSpace)
+    case .nextSpace: handle(.stepSpace(.next))
+    case .previousSpace: handle(.stepSpace(.previous))
+    case .spaceAt(let at): handle(.spaceAt(at))
+    case .toggleSidebar: showsSidebar.toggle()
+    case .reloadConfig: readConfig()
+    case .sendText(let text):
+      if let focus = desk.tab?.focus { sessions[focus]?.type(text.text) }
     }
   }
 

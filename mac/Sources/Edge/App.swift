@@ -15,27 +15,18 @@ import SwiftUI
           #endif
         }
     }
+    // キーは、設定の割り当て（`Keymap`）で受ける。メニューは、押して使う分だけ
     .commands {
       CommandGroup(replacing: .newItem) {
-        Button("新しいタブ") { open { .newTab($0) } }.keyboardShortcut("t")
-        Button("右に分ける") { open { .split(.side, $0) } }.keyboardShortcut("d")
-        Button("下に分ける") { open { .split(.stack, $0) } }
-          .keyboardShortcut("d", modifiers: [.command, .shift])
-        Button("ペインを閉じる") { store.handle(.close) }.keyboardShortcut("w")
+        Button("新しいタブ") { store.perform(.newTab) }
+        Button("右に分ける") { store.perform(.splitRight) }
+        Button("下に分ける") { store.perform(.splitDown) }
+        Button("ペインを閉じる") { store.perform(.closePane) }
         Divider()
-        Button("次のペイン") { store.handle(.stepPane(.next)) }.keyboardShortcut("]")
-        Button("前のペイン") { store.handle(.stepPane(.previous)) }.keyboardShortcut("[")
-        Button("次のタブ") { store.handle(.stepTab(.next)) }
-          .keyboardShortcut("]", modifiers: [.command, .shift])
-        Button("前のタブ") { store.handle(.stepTab(.previous)) }
-          .keyboardShortcut("[", modifiers: [.command, .shift])
-        Button("新しい Space") { store.handle(.newSpace) }
-          .keyboardShortcut("n", modifiers: [.command, .shift])
+        Button("新しい Space") { store.perform(.newSpace) }
+        Button("横の一覧を出す・しまう") { store.perform(.toggleSidebar) }
+        Button("設定を読み直す") { store.perform(.reloadConfig) }
       }
     }
-  }
-
-  private func open(_ event: (PaneName) -> DeskEvent) {
-    if let name = store.fresh() { store.handle(event(name)) }
   }
 }
