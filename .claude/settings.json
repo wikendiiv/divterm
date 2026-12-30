@@ -1,0 +1,29 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Write|Edit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/usr/bin/python3 -I \"$CLAUDE_PROJECT_DIR/tools/lint.py\" --hook",
+            "timeout": 20,
+            "statusMessage": "形を見ています"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/usr/bin/python3 -I \"$CLAUDE_PROJECT_DIR/tools/lint.py\" --stop",
+            "timeout": 600,
+            "statusMessage": "全部の形と証明を見ています"
+          }
+        ]
+      }
+    ]
+  }
+}

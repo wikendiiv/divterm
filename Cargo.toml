@@ -1,0 +1,30 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+edition = "2024"
+version = "0.1.0"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+# 生の型。prim と edge でだけ、頭に #![allow(clippy::disallowed_types)] を書ける（tools/lint.py が見る）
+disallowed_types = "deny"
+struct_excessive_bools = "deny"
+fn_params_excessive_bools = "deny"
+# 場合を増やした時に、直し忘れを見つける
+wildcard_enum_match_arm = "deny"
+match_wildcard_for_single_variants = "deny"
+# 落ちる道
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+unreachable = "deny"
+indexing_slicing = "deny"
+as_conversions = "deny"

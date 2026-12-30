@@ -1,0 +1,6 @@
+name = "divterm"
+defaultTargets = ["Proofs"]
+
+[[lean_lib]]
+name = "Proofs"
+globs = ["Proofs.+"]
