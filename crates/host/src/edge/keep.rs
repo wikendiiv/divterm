@@ -32,6 +32,7 @@ struct Shared {
 
 struct Keeper {
     shared: Mutex<Shared>,
+    child: libc::pid_t,
     master: File,
     name: String,
     folder: String,
@@ -110,6 +111,11 @@ fn listen(keeper: &Keeper, stream: &UnixStream) {
         if let Some(bytes) = value.get("in").and_then(wire::bytes_of) {
             let _ = (&keeper.master).write_all(bytes.raw());
         }
+        if value.get("close").is_some() {
+            // 窓を閉じた時と同じ合図を、中のプログラムの組に送る
+            // SAFETY: kill はメモリに触らない。child は、自分が起こした組の頭。
+            unsafe { libc::kill(-keeper.child, libc::SIGHUP) };
+        }
         if let Some(size) = value.get("size").and_then(wire::size_of) {
             let window = window(size);
             // SAFETY: master は開いた PTY で、window は正しい大きさ。
@@ -180,7 +186,10 @@ pub fn keep(rest: &[String]) -> io::Result<()> {
     child
         .args(args)
         .env("TERM", "xterm-256color")
-        .env("DIVTERM_NEXT_PANE", name);
+        .env("DIVTERM_NEXT_PANE", name)
+        // この中で始めた claude は、何も付けなくても iPhone から見える
+        .env("CLAUDE_CODE_PLUGIN_DIRS", place::lay_plugin()?)
+        .env("DIVTERM_CLI", std::env::current_exe()?);
     child
         .stdin(Stdio::from(slave.try_clone()?))
         .stdout(Stdio::from(slave.try_clone()?))
@@ -201,6 +210,7 @@ pub fn keep(rest: &[String]) -> io::Result<()> {
             size,
             clients: Vec::new(),
         }),
+        child: libc::pid_t::try_from(child.id()).map_err(io::Error::other)?,
         master: File::from(master),
         name: short(program),
         folder: short(&folder.to_string_lossy()),

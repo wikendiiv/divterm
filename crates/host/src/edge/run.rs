@@ -311,6 +311,7 @@ pub fn start() -> ExitCode {
         ("plugin", None) => plugin(),
         ("notify", Some(_)) => bark::order(rest),
         ("shell", _) => view::shell(rest),
+        ("spawn", Some(_)) => view::spawn(rest),
         ("list", None) => view::list(),
         ("attach", Some(name)) => view::attach(name),
         ("keep", Some(_)) => keep::keep(rest),

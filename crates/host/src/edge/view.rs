@@ -118,21 +118,12 @@ pub fn list() -> io::Result<()> {
     Ok(())
 }
 
-/// 預かり役を、この端末から切り離して起こし、そこにつなぐ。
-pub fn shell(order: &[String]) -> io::Result<()> {
-    run::ensure_host()?;
-    // 大きさの分からない端末では、80 桁 24 行にする
-    let size = size()
-        .or_else(|| Size::new(80, 24))
-        .ok_or_else(|| io::Error::other("端末の大きさが分かりません"))?;
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs());
-    let name = format!("{:x}-{:x}", now, std::process::id());
+/// 預かり役を、切り離して起こす。口ができるまで待つ。
+fn launch(name: &str, size: Size, order: &[String]) -> io::Result<()> {
     let mut keeper = Command::new(std::env::current_exe()?);
     keeper
         .arg("keep")
-        .arg(&name)
+        .arg(name)
         .arg(size.cols().to_string())
         .arg(size.rows().to_string())
         .args(order);
@@ -151,9 +142,45 @@ pub fn shell(order: &[String]) -> io::Result<()> {
     let socket = place::panes()?.join(format!("{name}.sock"));
     for _ in 0..START_TRIES {
         if socket.exists() {
-            return attach(&name);
+            return Ok(());
         }
         thread::sleep(START_WAIT);
     }
     Err(io::Error::other("端末を始められません"))
+}
+
+/// `spawn <名前> <桁> <行> [命令…]`。アプリが、新しいペインのために呼ぶ。
+pub fn spawn(rest: &[String]) -> io::Result<()> {
+    let bad = || io::Error::other("spawn <名前> <桁> <行> [命令…]");
+    let [name, cols, rows, order @ ..] = rest else {
+        return Err(bad());
+    };
+    let is_plain = name.len() <= 24
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-');
+    let size = Size::new(
+        cols.parse().map_err(|_| bad())?,
+        rows.parse().map_err(|_| bad())?,
+    );
+    let size = size
+        .filter(|_| is_plain && !name.is_empty())
+        .ok_or_else(bad)?;
+    run::ensure_host()?;
+    launch(name, size, order)
+}
+
+/// 預かり役を、この端末から切り離して起こし、そこにつなぐ。
+pub fn shell(order: &[String]) -> io::Result<()> {
+    run::ensure_host()?;
+    // 大きさの分からない端末では、80 桁 24 行にする
+    let size = size()
+        .or_else(|| Size::new(80, 24))
+        .ok_or_else(|| io::Error::other("端末の大きさが分かりません"))?;
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
+    let name = format!("{:x}-{:x}", now, std::process::id());
+    launch(&name, size, order)?;
+    attach(&name)
 }
