@@ -11,7 +11,7 @@ use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
@@ -118,6 +118,38 @@ struct Shared {
     /// 貼り付けの印（2004）が入か。シェルが 1 行を待っている目安。
     paste: Paste,
     saved: Saved,
+    closing: Closing,
+}
+
+/// 閉じるよう頼まれたか。
+#[derive(Clone, Copy, PartialEq)]
+enum Closing {
+    No,
+    Asked,
+}
+
+/// 閉じる合図の間の待ち。`claude` は、初めの合図では終わらないことがある。
+const CLOSE_WAIT: Duration = Duration::from_secs(3);
+
+/// 組に、まだ誰かいるか。
+fn is_alive(group: libc::pid_t) -> bool {
+    // SAFETY: 合図 0 の kill は、いるかを見るだけ。
+    unsafe { libc::kill(-group, 0) == 0 }
+}
+
+/// 中のプログラムの組を終わらせる。窓を閉じた時の合図から始め、残っていれば強くする。
+fn end(group: libc::pid_t) {
+    for signal in [libc::SIGHUP, libc::SIGTERM, libc::SIGKILL] {
+        // SAFETY: kill はメモリに触らない。group は、自分が起こした組の頭。
+        unsafe { libc::kill(-group, signal) };
+        let asked = Instant::now();
+        while is_alive(group) && asked.elapsed() < CLOSE_WAIT {
+            thread::sleep(Duration::from_millis(100));
+        }
+        if !is_alive(group) {
+            return;
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -223,9 +255,11 @@ fn listen(keeper: &Keeper, stream: &UnixStream) {
             shared.saved = Saved::Dirty;
         }
         if value.get("close").is_some() {
-            // 窓を閉じた時と同じ合図を、中のプログラムの組に送る
-            // SAFETY: kill はメモリに触らない。child は、自分が起こした組の頭。
-            unsafe { libc::kill(-keeper.child, libc::SIGHUP) };
+            let was = std::mem::replace(&mut keeper.lock().closing, Closing::Asked);
+            if was == Closing::No {
+                let group = keeper.child;
+                thread::spawn(move || end(group));
+            }
         }
         if let Some(size) = value.get("size").and_then(wire::size_of) {
             let window = window(size);
@@ -355,6 +389,7 @@ pub fn keep(rest: &[String]) -> io::Result<()> {
             session: None,
             paste: Paste::Off,
             saved: Saved::Clean,
+            closing: Closing::No,
         }),
         child: libc::pid_t::try_from(child.id()).map_err(io::Error::other)?,
         master: File::from(master),
@@ -395,6 +430,14 @@ pub fn keep(rest: &[String]) -> io::Result<()> {
     }
 
     let _ = child.wait();
+    // 閉じる時は、組の残り（シェルの中で動いていた `claude` など）が終わるのを待つ
+    let asked = Instant::now();
+    while keeper.lock().closing == Closing::Asked
+        && is_alive(keeper.child)
+        && asked.elapsed() < CLOSE_WAIT * 3
+    {
+        thread::sleep(Duration::from_millis(100));
+    }
     thread::sleep(DRAIN);
     // 中のプログラムが終わった。控えも消す。Mac の終了で止められた時は、ここに来ないので、控えが残る
     for gone in [&socket, &record, &log] {

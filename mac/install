@@ -16,3 +16,9 @@ mkdir -p "$HOME/Applications"
 rm -rf "$HOME/Applications/DivTerm Next.app"
 cp -R "$app" "$HOME/Applications/"
 echo "置きました：~/Applications/DivTerm Next.app"
+# ファイアウォールが入の時、通していない置き場のサーバーには、iPhone がつながらない（断りも出ない）
+fw=/usr/libexec/ApplicationFirewall/socketfilterfw
+if "$fw" --getglobalstate 2>/dev/null | grep -q "enabled" && ! "$fw" --listapps 2>/dev/null | grep -qF "$bin/divterm-next"; then
+  echo "ファイアウォールが、サーバーを通していません。iPhone からつなぐには、1 度だけ："
+  echo "  sudo $fw --add \"$bin/divterm-next\" && sudo $fw --unblockapp \"$bin/divterm-next\""
+fi
