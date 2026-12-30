@@ -3,10 +3,12 @@ import SwiftUI
 
 private struct TermHost: NSViewRepresentable {
   let session: Session
+  let isShown: Bool
 
-  func makeNSView(context: Context) -> TerminalView { session.view }
+  func makeNSView(context: Context) -> ComposingTerminalView { session.view }
 
-  func updateNSView(_ view: TerminalView, context: Context) {}
+  /// 前に出ていないタブの画面は、外さずに隠す。外すと、付け直す時に一瞬だけ小さくなり、行が切り詰められる。
+  func updateNSView(_ view: ComposingTerminalView, context: Context) { view.isHidden = !isShown }
 }
 
 /// 分割の木を、そのまま並べる。
@@ -14,13 +16,14 @@ struct TreeView: View {
   let store: Store
   let tree: Tree
   let focus: PaneName
+  let isShown: Bool
 
   var body: some View {
     switch tree {
     case .leaf(let name):
       Group {
         if let session = store.sessions[name] {
-          TermHost(session: session).id(name)
+          TermHost(session: session, isShown: isShown).id(name)
         } else {
           Text("始めています…").foregroundStyle(Ink.dim)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -31,17 +34,17 @@ struct TreeView: View {
     case .split(.side, let share, let first, let second):
       GeometryReader { room in
         HStack(spacing: 1) {
-          TreeView(store: store, tree: first, focus: focus)
+          TreeView(store: store, tree: first, focus: focus, isShown: isShown)
             .frame(width: max((room.size.width - 1) * CGFloat(share.percent) / 100, 1))
-          TreeView(store: store, tree: second, focus: focus)
+          TreeView(store: store, tree: second, focus: focus, isShown: isShown)
         }
       }
     case .split(.stack, let share, let first, let second):
       GeometryReader { room in
         VStack(spacing: 1) {
-          TreeView(store: store, tree: first, focus: focus)
+          TreeView(store: store, tree: first, focus: focus, isShown: isShown)
             .frame(height: max((room.size.height - 1) * CGFloat(share.percent) / 100, 1))
-          TreeView(store: store, tree: second, focus: focus)
+          TreeView(store: store, tree: second, focus: focus, isShown: isShown)
         }
       }
     }
@@ -162,9 +165,18 @@ struct DeskView: View {
       VStack(spacing: 0) {
         if let space = desk.space {
           TabBarView(store: store, space: space)
-          if let tab = space.tab {
-            let shown = store.isZoomed ? Tree.leaf(tab.focus) : tab.tree
-            TreeView(store: store, tree: shown, focus: tab.focus).background(Ink.face)
+          if space.tab != nil {
+            // 全部の Space の、全部のタブを重ねて置き、前のものだけを見せる
+            ZStack {
+              ForEach(desk.spaces) { each in
+                ForEach(each.tabs) { tab in
+                  let isFront = each.id == desk.front && each.front == .tab(tab.id)
+                  let shown = store.isZoomed && isFront ? Tree.leaf(tab.focus) : tab.tree
+                  TreeView(store: store, tree: shown, focus: tab.focus, isShown: isFront)
+                    .background(Ink.face).opacity(isFront ? 1 : 0).allowsHitTesting(isFront)
+                }
+              }
+            }
           } else {
             VStack(spacing: 6) {
               Text("ペインがありません").font(.bold13)

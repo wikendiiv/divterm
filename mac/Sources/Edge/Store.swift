@@ -122,11 +122,88 @@ import Observation
       }
       try? await Task.sleep(for: .seconds(4))
       await pressAll(ProcessInfo.processInfo.environment["DIVTERM_NEXT_KEYS"] ?? "")
+      if let report = ProcessInfo.processInfo.environment["DIVTERM_NEXT_MEASURE"] {
+        let said = await measure(shot: shot)
+        try? said.write(toFile: report, atomically: true, encoding: .utf8)
+      }
+      snap(to: shot)
+    }
+
+    private func snap(to path: String) {
       guard let view = NSApp.windows.first?.contentView,
         let image = view.bitmapImageRepForCachingDisplay(in: view.bounds)
       else { return }
       view.cacheDisplay(in: view.bounds, to: image)
-      try? image.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: shot))
+      try? image.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+    }
+
+    private static func summary(_ name: String, _ times: [Double]) -> String {
+      let sorted = times.sorted()
+      guard let most = sorted.last else { return "\(name)：測れません\n" }
+      let middle = sorted[sorted.count / 2]
+      let high = sorted[min(sorted.count * 95 / 100, sorted.count - 1)]
+      let text = { (value: Double) in String(format: "%.1f", value) }
+      return
+        "\(name)：真ん中 \(text(middle))　95% \(text(high))　最大 \(text(most))（ミリ秒、\(sorted.count) 回）\n"
+    }
+
+    /// 速さと、日本語の変換中の画面を確かめる。画面の更新（60〜120 Hz）を待つ時間は、入らない。
+    private func measure(shot: String) async -> String {
+      guard let session = focused else { return "打つ先がありません\n" }
+      let clock = ContinuousClock()
+      let since = { (start: ContinuousClock.Instant) in
+        Double((clock.now - start).components.attoseconds) / 1e15
+          + Double((clock.now - start).components.seconds) * 1000
+      }
+      // 打ってから、描き終えるまで：キーを送る → 預かり役 → シェルの返し → 端末の部品 → 描く
+      var typing: [Double] = []
+      for _ in 0..<60 {
+        let before = session.outs
+        let start = clock.now
+        session.type("a")
+        while session.outs == before, since(start) < 500 { await Task.yield() }
+        session.view.displayIfNeeded()
+        typing.append(since(start))
+        try? await Task.sleep(for: .milliseconds(25))
+      }
+      session.type("\u{15}")
+      // タブを替えてから、描き終えるまで
+      var switching: [Double] = []
+      let tabs = desk.space?.tabs ?? []
+      for round in 0..<20 where tabs.count > 1 {
+        let target = tabs[round % tabs.count]
+        guard target.id != desk.tab?.id else { continue }
+        let start = clock.now
+        handle(.pickedTab(target.id))
+        while sessions[target.focus]?.view.isHidden != false, since(start) < 1000 {
+          try? await Task.sleep(for: .microseconds(200))
+        }
+        NSApp.windows.first?.contentView?.displayIfNeeded()
+        switching.append(since(start))
+        try? await Task.sleep(for: .milliseconds(120))
+      }
+      // 日本語の変換中：下線の付いた字が、その場に出る。確定すると、シェルに届く
+      let none = NSRange(location: NSNotFound, length: 0)
+      if let view = focused?.view {
+        view.setMarkedText(
+          "にほんご", selectedRange: NSRange(location: 4, length: 0), replacementRange: none)
+        try? await Task.sleep(for: .milliseconds(400))
+        snap(to: shot + ".ime1.png")
+        view.setMarkedText(
+          "日本語", selectedRange: NSRange(location: 3, length: 0), replacementRange: none)
+        try? await Task.sleep(for: .milliseconds(400))
+        snap(to: shot + ".ime2.png")
+        // 変換中に Ctrl+H を押しても、中のプログラムには届かない
+        await pressAll("ctrl+b")
+        view.insertText("日本語", replacementRange: none)
+        try? await Task.sleep(for: .milliseconds(600))
+      }
+      let sizes = sessions.sorted { $0.key.text < $1.key.text }.map { name, session in
+        let terminal = session.view.getTerminal()
+        return "\(name.text) 画面 \(terminal.cols)x\(terminal.rows)\n"
+      }
+      return Self.summary("打ってから描くまで", typing) + Self.summary("タブの切り替え", switching)
+        + sizes.joined()
     }
 
     /// キーを押したことにして、本物と同じ道（`pressed`）に流す。`wait:3` は、3 秒待つ。
@@ -269,6 +346,11 @@ import Observation
 
   /// 押したキーを、アプリで受けたか。受けなければ、中のプログラムに渡る。
   private func pressed(_ event: NSEvent) -> Bool {
+    // 変換中は、どのキーも入力の仕組みに渡す。アプリの操作も、中のプログラムへの直の送りも、止める
+    if let view = focused?.view, view.isComposing {
+      view.interpretKeyEvents([event])
+      return true
+    }
     let strokes = Self.strokes(event)
     let focus = desk.tab?.focus
     let isVim = focus.flatMap { marks.panes[$0]?[Label(text: "vsmode")] } == Label(text: "on")

@@ -71,9 +71,14 @@ final class KeeperLink: @unchecked Sendable {
 /// 1 枚のペイン。端末の画面と、預かり役とのつながりを持つ。
 @MainActor @Observable final class Session: NSObject, TerminalViewDelegate {
   @ObservationIgnored let name: PaneName
-  @ObservationIgnored let view: TerminalView
+  @ObservationIgnored let view: ComposingTerminalView
+  /// 中のプログラムに、最後に知らせた大きさ。
+  @ObservationIgnored private var told: [Int] = []
+  @ObservationIgnored private var wanted: [Int] = []
   private(set) var folder = Label(text: "")
   private(set) var program = Label(text: "")
+  /// 受け取った出力の数。速さを測る時に使う。
+  @ObservationIgnored private(set) var outs = 0
   @ObservationIgnored private var link: KeeperLink?
   @ObservationIgnored var onEnd: () -> Void = {}
   @ObservationIgnored var onLink: (String) -> Void = { _ in }
@@ -81,7 +86,7 @@ final class KeeperLink: @unchecked Sendable {
   init(name: PaneName, socket: URL) {
     self.name = name
     let font = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
-    view = TerminalView(frame: NSRect(x: 0, y: 0, width: 640, height: 400), font: font)
+    view = ComposingTerminalView(frame: NSRect(x: 0, y: 0, width: 640, height: 400), font: font)
     super.init()
     view.terminalDelegate = self
     view.nativeBackgroundColor = NSColor(Ink.ground)
@@ -111,14 +116,29 @@ final class KeeperLink: @unchecked Sendable {
     if let out = value["out"] as? String, let data = Data(base64Encoded: out) {
       let all = [UInt8](data)
       view.feed(byteArray: all[...])
+      // 端末の部品は、描くのを 16.7 ミリ秒遅らせる。待たずに、次の画面の更新で描かせる
+      view.needsDisplay = true
+      outs += 1
     }
   }
 
   /// 窓に置かれる前の大きさは、仮のもの。送ると、中のプログラムが 2 度描き直す。
   private func tellSize() {
-    guard view.window != nil else { return }
     let terminal = view.getTerminal()
-    link?.send(["size": [terminal.cols, terminal.rows]])
+    settle([terminal.cols, terminal.rows])
+  }
+
+  /// 大きさは、落ち着いてから知らせる。タブを替える時や、窓を引いている間は、一瞬だけ小さな値になる。
+  /// そのたびに知らせると、シェルが、その幅で行を描き直して崩れる。
+  private func settle(_ size: [Int]) {
+    wanted = size
+    Task { @MainActor in
+      try? await Task.sleep(for: .milliseconds(80))
+      guard self.wanted == size, self.told != size, self.view.window != nil else { return }
+      guard let cols = size.first, let rows = size.last, cols >= 10, rows >= 2 else { return }
+      self.told = size
+      self.link?.send(["size": size])
+    }
   }
 
   nonisolated func send(source: TerminalView, data: ArraySlice<UInt8>) {
@@ -127,7 +147,7 @@ final class KeeperLink: @unchecked Sendable {
   }
 
   nonisolated func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {
-    Task { @MainActor in self.link?.send(["size": [newCols, newRows]]) }
+    Task { @MainActor in self.settle([newCols, newRows]) }
   }
 
   nonisolated func setTerminalTitle(source: TerminalView, title: String) {}
