@@ -5,6 +5,7 @@ pub mod keep;
 pub mod pair;
 pub mod place;
 pub mod run;
+pub mod table;
 pub mod view;
 pub mod vitals;
 pub mod wire;

@@ -1,0 +1,56 @@
+//! `gate`・`keys`・`notice` の、全部の入力と答えを 1 行ずつ出す。
+//! Lean の写し（`Compare.lean`）と、字のまま同じになるはず。`tools/compare.py` が比べる。
+#![allow(clippy::disallowed_types)]
+
+use crate::step::{AskKind, Audience, Choice, Grant, Passage, Status, gate, keys, notice};
+
+const GRANTS: [(&str, Grant); 3] = [
+    ("read", Grant::Read),
+    ("type", Grant::Type),
+    ("allow", Grant::Allow),
+];
+const KINDS: [(&str, AskKind); 3] = [
+    ("permit", AskKind::Permit),
+    ("question", AskKind::Question),
+    ("plan", AskKind::Plan),
+];
+const CHOICES: [(&str, Choice); 2] = [("allow", Choice::Allow), ("deny", Choice::Deny)];
+const STATUSES: [(&str, Status); 8] = [
+    ("working", Status::Working),
+    ("approval", Status::Approval),
+    ("question", Status::Question),
+    ("plan", Status::Plan),
+    ("done", Status::Done),
+    ("stopped", Status::Stopped),
+    ("failed", Status::Failed),
+    ("idle", Status::Idle),
+];
+const AUDIENCES: [(&str, Audience); 2] = [("away", Audience::Away), ("present", Audience::Present)];
+
+fn passage(passage: Passage) -> &'static str {
+    match passage {
+        Passage::Through => "through",
+        Passage::Held => "held",
+    }
+}
+
+pub fn print() {
+    for (g, grant) in GRANTS {
+        for (k, kind) in KINDS {
+            for (c, choice) in CHOICES {
+                println!("gate {g} {k} {c} {}", passage(gate(grant, kind, choice)));
+            }
+        }
+    }
+    for (g, grant) in GRANTS {
+        println!("keys {g} {}", passage(keys(grant)));
+    }
+    for (b, before) in STATUSES {
+        for (a, after) in STATUSES {
+            for (u, audience) in AUDIENCES {
+                let said = notice(before, after, audience).map_or("quiet", |_| "send");
+                println!("notice {b} {a} {u} {said}");
+            }
+        }
+    }
+}

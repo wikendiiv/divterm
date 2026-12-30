@@ -178,6 +178,9 @@ def deep():
         bad += run("swift", "format", "lint", "--strict", "--parallel", *(str(path) for path in files if path.suffix == ".swift"))
     if ".lean" in kinds:
         bad += run("lake", "build")
+    if not bad and {".lean", ".rs"} <= kinds:
+        # 証明は Lean の写しについてのもの。本物の Rust が、同じ答えを出すかを比べる
+        bad += run(str(ROOT / "tools" / "compare.py"))
     return bad
 
 

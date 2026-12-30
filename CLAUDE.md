@@ -13,7 +13,7 @@ Mac のターミナル。`claude` を何枚も並べて動かし、iPhone から
 - 上の形は `tools/lint.py` と clippy と Lean が見る。書いた直後・手を止める前・コミットの前に、自動で走る。
   - 生の型を包むのは `prim`、OS・端末・通信・画面に触るのは `edge`、遷移は `step`（公開の関数の上に `/// 証明：<定理の名前>`）。`edge` は薄くし、判断を置かない。
   - 決まりが実際の仕事に合わなければ、直してよい。直したら、わけを持ち主に 1 行で伝える。
-  - Lean の証明は、Lean に書いた写しについてのもの。Rust が同じに動くかは、同じ操作を両方に流して比べる（まだ作っていない）。
+  - Lean の証明は、Lean に書いた写しについてのもの。Rust が同じに動くかは、同じ操作を両方に流して比べる（`tools/compare.py`。`gate`・`keys`・`notice` の全部の入力。`--deep` の中で走る）。
   - `crates/core` と `Proofs/Turn.lean` は形の見本。消しても替えてもよい。
 - 区切りごとにコミットし、GitHub の `main`（公開）に push する。出す前に `tools/git-hooks/pre-push` が、秘密とメールを見る。
 - クローンしたら `git config core.hooksPath tools/git-hooks`。

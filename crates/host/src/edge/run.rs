@@ -12,7 +12,7 @@ use std::sync::mpsc::{Sender, channel};
 use std::thread;
 use std::time::Duration;
 
-use super::{bark, keep, pair, place, view, vitals, wire};
+use super::{bark, keep, pair, place, table, view, vitals, wire};
 use crate::prim::Link;
 use crate::step::{Event, Grant, Send, State, step};
 
@@ -321,6 +321,10 @@ pub fn start() -> ExitCode {
         ("serve", None) => serve(),
         ("claude", _) => claude(rest),
         ("plugin", None) => plugin(),
+        ("table", None) => {
+            table::print();
+            Ok(())
+        }
         ("notify", Some(_)) => bark::order(rest),
         ("shell", _) => view::shell(rest),
         ("spawn", Some(_)) => view::spawn(rest),
