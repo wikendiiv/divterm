@@ -150,6 +150,16 @@ struct Space: Hashable, Sendable, Codable, Identifiable {
   let name: Label
   let tabs: [Tab]
   let front: Front
+  /// 作業ツリーの Space なら、そのフォルダ。新しいペインは、ここで始まる。
+  let folder: Label?
+
+  init(id: SpaceID, name: Label, tabs: [Tab], front: Front, folder: Label? = nil) {
+    self.id = id
+    self.name = name
+    self.tabs = tabs
+    self.front = front
+    self.folder = folder
+  }
 }
 
 struct Desk: Hashable, Sendable, Codable {
@@ -196,6 +206,8 @@ enum DeskEvent: Sendable {
   case openedSplit(PaneName, Axis, PaneName, Attention)
   /// どこにあるペインでも、前に出して、打つ先にする。
   case shownPane(PaneName)
+  /// 作業ツリーの Space を作り、そのフォルダで 1 枚開く。
+  case newSpaceAt(Label, Label, PaneName)
 }
 
 /// 開いたペインを、前に出すか。
@@ -220,7 +232,7 @@ extension Space {
   var panes: [PaneName] { tabs.flatMap(\.tree.leaves) }
 
   fileprivate func with(tabs: [Tab], front: Front) -> Space {
-    Space(id: id, name: name, tabs: tabs, front: front)
+    Space(id: id, name: name, tabs: tabs, front: front, folder: folder)
   }
 
   fileprivate func moving(_ id: TabID, to slot: Slot) -> Space {
@@ -381,6 +393,12 @@ func reduce(_ desk: Desk, _ event: DeskEvent) -> (Desk, [DeskEffect]) {
     let focused = space.replacing(tab.with(tree: tab.tree, focus: name))
     let shown = focused.with(tabs: focused.tabs, front: .tab(tab.id))
     return (desk.replacing(shown).with(front: space.id), [.focus(name)])
+  case .newSpaceAt(let title, let folder, let name):
+    let id = SpaceID(number: desk.next.number)
+    let tab = Tab(id: TabID(number: desk.next.after.number), tree: .leaf(name), focus: name)
+    let made = Space(id: id, name: title, tabs: [tab], front: .tab(tab.id), folder: folder)
+    let next = desk.with(spaces: desk.spaces + [made], front: id, next: desk.next.after.after)
+    return (next, [.spawn(name), .focus(name)])
   case .resized(let name, let toward):
     let resized = desk.spaces.map { each in
       each.with(

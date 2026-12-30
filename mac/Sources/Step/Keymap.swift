@@ -10,6 +10,7 @@ enum Action: Hashable, Sendable {
   case newSpace, nextSpace, previousSpace
   case spaceAt(Ordinal)
   case toggleSidebar, reloadConfig
+  case newWorktree
   /// 決まった文字を、中のプログラムに送る。
   case sendText(Label)
   /// プラグインの操作（`plugin:hd.github.toggle`）。
@@ -127,7 +128,7 @@ private func named(_ name: Label) -> Action? {
     (Label(text: "new_space"), .newSpace), (Label(text: "next_space"), .nextSpace),
     (Label(text: "previous_space"), .previousSpace),
     (Label(text: "toggle_sidebar"), .toggleSidebar),
-    (Label(text: "reload_config"), .reloadConfig),
+    (Label(text: "reload_config"), .reloadConfig), (Label(text: "new_worktree"), .newWorktree),
   ]
   if let found = plain.first(where: { $0.0 == name }) { return found.1 }
   let parts = name.text.split(separator: ":", maxSplits: 1).map { Label(text: "\($0)") }
@@ -193,7 +194,8 @@ extension Keymap {
         (Label(text: "super+shift+["), .previousTab), (Label(text: "ctrl+shift+tab"), .previousTab),
         (Label(text: "ctrl+b>shift+n"), .newSpace), (Label(text: "super+alt+o"), .newSpace),
         (Label(text: "super+alt+["), .previousSpace), (Label(text: "super+alt+]"), .nextSpace),
-        (Label(text: "ctrl+b>b"), .toggleSidebar), (Label(text: "super+alt+b"), .toggleSidebar),
+        (Label(text: "ctrl+b>shift+g"), .newWorktree), (Label(text: "ctrl+b>b"), .toggleSidebar),
+        (Label(text: "super+alt+b"), .toggleSidebar),
         (Label(text: "super+shift+,"), .reloadConfig),
         (Label(text: "ctrl+b>shift+r"), .reloadConfig),
         // 行頭まで消す（Ctrl+U）、単語単位の移動（Esc b・Esc f）

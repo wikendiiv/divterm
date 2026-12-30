@@ -28,6 +28,8 @@ import Observation
   private(set) var notices = 0
   /// ログインシェルの PATH。Finder から開いたアプリの PATH には、`gh` や `jq` の置き場がない。
   private(set) var loginPath: String?
+  /// 作業ツリーを置く所（設定の `worktree-directory`）。
+  private(set) var worktrees: Label?
   private var keymap = Keymap.standard
   private var lead: KeyStroke?
   private var host: KeeperLink?
@@ -72,7 +74,7 @@ import Observation
         attach(name)
       } else if FileManager.default.fileExists(atPath: record.path) {
         // Mac を再起動した後。控えから、同じフォルダ・同じ会話で起こし直す
-        spawn(name)
+        spawn(name, near: nil)
       } else {
         handle(.ended(name))
       }
@@ -128,6 +130,7 @@ import Observation
     private func pressAll(_ script: String) async {
       let codes: [String: UInt16] = [
         "a": 0, "s": 1, "d": 2, "f": 3, "b": 11, "v": 9, "t": 17, "w": 13, "l": 37, "x": 7, "i": 34,
+        "g": 5,
       ]
       let flags: [(Mods, NSEvent.ModifierFlags)] = [
         (.control, .control), (.option, .option), (.shift, .shift), (.command, .command),
@@ -184,12 +187,14 @@ import Observation
   }
 
   func handle(_ event: DeskEvent) {
+    // 新しいペインは、今いるフォルダで始める
+    let near = (desk.tab?.focus).flatMap(Self.folder(of:))
     let (next, effects) = reduce(desk, event)
     desk = next
     try? JSONEncoder().encode(next).write(to: Self.saved, options: .atomic)
     for effect in effects {
       switch effect {
-      case .spawn(let name): spawn(name)
+      case .spawn(let name): spawn(name, near: near)
       case .close(let name): sessions[name]?.close()
       case .focus(let name): focusSoon(name)
       }
@@ -211,6 +216,9 @@ import Observation
     let compat: Compat = all("herdr-compat").last == Label(text: "true") ? .on : .off
     // 切の間は、プラグインのフォルダも読まない
     let (plugins, unread) = compat == .on ? Self.plugins(all("herdr-plugin")) : ([], [])
+    worktrees = all("worktree-directory").last.map {
+      Label(text: $0.text.replacingOccurrences(of: "~", with: Self.home.path))
+    }
     manners = Manners(
       compat: compat, ignored: Set(all("herdr-plugin-ignore")), plugins: plugins,
       skipped: all("tab-number-skip").last, status: all("tab-bar-status-command").last)
@@ -315,6 +323,7 @@ import Observation
     case .spaceAt(let at): handle(.spaceAt(at))
     case .toggleSidebar: showsSidebar.toggle()
     case .reloadConfig: readConfig()
+    case .newWorktree: newWorktree()
     case .sendText(let text):
       if let focus = desk.tab?.focus { sessions[focus]?.type(text.text) }
     }
@@ -396,6 +405,39 @@ import Observation
     return { $0 }
   }
 
+  /// 打つ先のペインのリポジトリに、作業ツリーを足し、その Space を開く。
+  private func newWorktree() {
+    guard let base = worktrees else {
+      notify(Label(text: "設定に worktree-directory がありません"))
+      return
+    }
+    guard let folder = (desk.tab?.focus).flatMap(Self.folder(of:)), let name = fresh() else {
+      return
+    }
+    let seed = Serial(number: Int(Date().timeIntervalSince1970 * 1_000_000))
+    let branch = suggestedBranch(seed: seed)
+    Task.detached {
+      let git = URL(fileURLWithPath: "/usr/bin/git")
+      let root = Self.run(git, ["-C", folder, "rev-parse", "--show-toplevel"])
+      guard root.status == 0, !root.out.isEmpty else {
+        await MainActor.run { self.notify(Label(text: "ここは git のリポジトリではありません")) }
+        return
+      }
+      let repository = Label(text: URL(fileURLWithPath: root.out).lastPathComponent)
+      let path = checkout(base: base, repository: repository, branch: branch)
+      let parent = URL(fileURLWithPath: path.text).deletingLastPathComponent()
+      try? FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+      let made = Self.run(git, ["-C", root.out, "worktree", "add", "-b", branch.text, path.text])
+      await MainActor.run {
+        if made.status == 0 {
+          self.handle(.newSpaceAt(directoryName(branch: branch), path, name))
+        } else {
+          self.notify(Label(text: "作業ツリーを作れません：\(made.err.prefix(120))"))
+        }
+      }
+    }
+  }
+
   /// まだ使っていない、ペインの名前。
   func fresh() -> PaneName? {
     count += 1
@@ -417,12 +459,16 @@ import Observation
     marks = marks.keeping(desk.panes)
   }
 
-  private func spawn(_ name: PaneName) {
+  private func spawn(_ name: PaneName, near: String?) {
     let cli = Self.cli
     let home = Self.home
     let launch = launches.removeValue(forKey: name)
     // herdr の道具に見せるものは、設定で頼まれた時だけ渡す。親から来た分は、いつも消す
     let space = desk.spaces.first { $0.panes.contains(name) }
+    // 作業ツリーの Space の 1 枚目は、そのフォルダで始める。ほかは、今いたフォルダ
+    let own = space?.folder?.text
+    let isFirst = space?.panes == [name]
+    let folder = (isFirst ? own ?? near : near ?? own).map { URL(fileURLWithPath: $0) }
     let tab = space?.tabs.first { $0.tree.leaves.contains(name) }
     let herdr: [String: String] =
       manners.compat == .on
@@ -438,7 +484,7 @@ import Observation
       let process = Process()
       process.executableURL = cli
       process.arguments = ["spawn", name.text, "80", "24"] + (launch?.command ?? [])
-      process.currentDirectoryURL = launch?.cwd ?? home
+      process.currentDirectoryURL = launch?.cwd ?? folder ?? home
       process.environment = inherited.merging(["HOME": home.path]) { $1 }
         .merging(launch?.env ?? [:]) { $1 }.merging(herdr) { $1 }
       let failed: String
