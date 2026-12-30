@@ -47,6 +47,33 @@ final class ComposingTerminalView: TerminalView {
       ? NSRange(location: 0, length: marked.utf16.count) : NSRange(location: NSNotFound, length: 0)
   }
 
+  /// 写しを置く所。試す時だけ、持ち主のクリップボードに触らないよう、名前を付けた別の置き場に替える。
+  static let board: NSPasteboard = {
+    #if DEBUG
+      if let name = ProcessInfo.processInfo.environment["DIVTERM_NEXT_BOARD"] {
+        return NSPasteboard(name: NSPasteboard.Name(name))
+      }
+    #endif
+    return NSPasteboard.general
+  }()
+
+  static func keep(_ text: String) {
+    board.clearContents()
+    board.setString(text, forType: .string)
+  }
+
+  override func copy(_ sender: Any) {
+    if let text = getSelection() { Self.keep(text) }
+  }
+
+  override func paste(_ sender: Any) {
+    guard let text = Self.board.string(forType: .string), !text.isEmpty else { return }
+    let isBracketed = getTerminal().bracketedPasteMode
+    if isBracketed { send(txt: "\u{1b}[200~") }
+    send(txt: text)
+    if isBracketed { send(txt: "\u{1b}[201~") }
+  }
+
   override func insertText(_ string: Any, replacementRange: NSRange) {
     marked = ""
     show()

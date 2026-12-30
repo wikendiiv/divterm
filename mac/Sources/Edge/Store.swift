@@ -211,7 +211,8 @@ import Observation
     /// キーを押したことにして、本物と同じ道（`pressed`）に流す。`wait:3` は、3 秒待つ。
     private func pressAll(_ script: String) async {
       let codes: [String: UInt16] = [
-        "a": 0, "s": 1, "d": 2, "f": 3, "b": 11, "v": 9, "t": 17, "w": 13, "l": 37, "x": 7, "i": 34,
+        "a": 0, "s": 1, "d": 2, "f": 3, "b": 11, "v": 9, "c": 8, "t": 17, "w": 13, "l": 37, "x": 7,
+        "i": 34,
         "g": 5, "z": 6, "=": 24, "-": 27, "0": 29,
       ]
       let flags: [(Mods, NSEvent.ModifierFlags)] = [

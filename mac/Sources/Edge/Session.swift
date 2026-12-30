@@ -160,8 +160,7 @@ final class KeeperLink: @unchecked Sendable {
   nonisolated func clipboardCopy(source: TerminalView, content: Data) {
     let text = String(decoding: content, as: UTF8.self)
     Task { @MainActor in
-      NSPasteboard.general.clearContents()
-      NSPasteboard.general.setString(text, forType: .string)
+      ComposingTerminalView.keep(text)
     }
   }
   nonisolated func iTermContent(source: TerminalView, content: ArraySlice<UInt8>) {}
