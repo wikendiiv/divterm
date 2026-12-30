@@ -43,6 +43,23 @@ pub fn socket() -> io::Result<PathBuf> {
     Ok(state()?.join("host.sock"))
 }
 
+/// Bark の宛先と、暗号の鍵。
+pub fn bark() -> io::Result<PathBuf> {
+    Ok(state()?.join("bark"))
+}
+
+/// 持ち主だけが読めるファイルを、作り直す。
+pub fn write_private(path: &Path, text: &str) -> io::Result<()> {
+    use std::io::Write;
+    let _ = fs::remove_file(path);
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)?;
+    file.write_all(text.as_bytes())
+}
+
 /// 端末の預かり役が待つ口を置く所。
 pub fn panes() -> io::Result<PathBuf> {
     made(state()?.join("panes"))

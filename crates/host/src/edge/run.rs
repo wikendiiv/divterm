@@ -12,7 +12,7 @@ use std::sync::mpsc::{Sender, channel};
 use std::thread;
 use std::time::Duration;
 
-use super::{keep, pair, place, view, vitals, wire};
+use super::{bark, keep, pair, place, view, vitals, wire};
 use crate::prim::Link;
 use crate::step::{Event, Grant, Send, State, step};
 
@@ -147,6 +147,11 @@ fn events(role: Role, link: Link, line: &str) -> (Role, Option<Event>) {
 fn deliver(wires: &mut HashMap<Link, (Role, Wire)>, sends: Vec<Send>) {
     for send in sends {
         let (link, line) = match send {
+            Send::Notify(waiting, folder) => {
+                // 送るのに何秒かかかることがある
+                thread::spawn(move || bark::notify(waiting, &folder));
+                continue;
+            }
             Send::Plugin(link, order) => (link, wire::to_plugin(&order)),
             Send::Phone(link, note) => (link, wire::to_phone(&note)),
             Send::Screen(link, bytes) => (link, wire::to_screen(&bytes)),
@@ -289,6 +294,9 @@ const HELP: &str = "使い方：
   divterm-next shell [命令…]              iPhone から見える端末を始める（閉じても中は続く）
   divterm-next list                      続いている端末を並べる
   divterm-next attach <名前>             続いている端末につなぐ
+  divterm-next notify setup <Bark の鍵>   離れている iPhone に、待っていると知らせる（Bark）
+  divterm-next notify test               試しに 1 通送る
+  divterm-next notify off                知らせるのをやめる
   divterm-next pair [--can-allow|--read-only]   iPhone をつなぐ QR を出す
   divterm-next serve                     サーバーを前で動かす";
 
@@ -301,6 +309,7 @@ pub fn start() -> ExitCode {
         ("serve", None) => serve(),
         ("claude", _) => claude(rest),
         ("plugin", None) => plugin(),
+        ("notify", Some(_)) => bark::order(rest),
         ("shell", _) => view::shell(rest),
         ("list", None) => view::list(),
         ("attach", Some(name)) => view::attach(name),

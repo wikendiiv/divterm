@@ -52,6 +52,20 @@ import Security
     model = Model.start
   }
 
+  /// 画面を閉じたら、つながりを切る。Mac は、iPhone が離れたと分かり、通知に切り替える。
+  func rest() {
+    guard net != nil else { return }
+    net?.stop()
+    net = nil
+    model = model.with(link: .connecting)
+  }
+
+  /// 画面に戻ったら、見ていたペインのまま、つなぎ直す。
+  func wake() {
+    guard net == nil, model.link != .unpaired, let pairing = Keys.load() else { return }
+    connect(pairing, from: model.with(link: .connecting))
+  }
+
   func handle(_ event: Event) {
     let (next, effects) = reduce(model, event)
     model = next
@@ -73,9 +87,9 @@ import Security
     net?.send(Wire.key(pane, bytes))
   }
 
-  private func connect(_ pairing: Pairing) {
+  private func connect(_ pairing: Pairing, from kept: Model = Model.start.with(link: .connecting)) {
     net?.stop()
-    model = Model.start.with(link: .connecting)
+    model = kept
     let made = Net(
       pairing: pairing,
       onLine: { [weak self] line in

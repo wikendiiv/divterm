@@ -194,6 +194,8 @@ pub enum Note {
 pub enum Send {
     Plugin(Link, Order),
     Phone(Link, Note),
+    /// 離れている iPhone に、待っていると知らせる。会話の文は入れない。
+    Notify(Waiting, Word),
     /// 端末に打つ。
     Screen(Link, Bytes),
 }
@@ -408,6 +410,38 @@ pub fn gate(grant: Grant, kind: AskKind, choice: Choice) -> Passage {
     }
 }
 
+/// つながっている iPhone が、あるか。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Audience {
+    Away,
+    Present,
+}
+
+/// 人の、どの答えを待っているか。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Waiting {
+    Permit,
+    Question,
+    Plan,
+}
+
+/// 通知を送るか。待ち始めた時に、iPhone が離れていれば送る。
+///
+/// 証明：Host.notice_only_when_waiting、Host.quiet_when_present、Host.no_repeat
+#[must_use]
+pub fn notice(before: Status, after: Status, audience: Audience) -> Option<Waiting> {
+    let waiting = match after {
+        Status::Approval => Some(Waiting::Permit),
+        Status::Question => Some(Waiting::Question),
+        Status::Plan => Some(Waiting::Plan),
+        Status::Working | Status::Done | Status::Stopped | Status::Failed | Status::Idle => None,
+    };
+    match audience {
+        Audience::Away => waiting.filter(|_| before != after),
+        Audience::Present => None,
+    }
+}
+
 /// 端末に打ってよいか。見るだけの iPhone は、打てない。
 ///
 /// 証明：Host.reader_keys_nothing
@@ -419,9 +453,34 @@ pub fn keys(grant: Grant) -> Passage {
     }
 }
 
-/// 証明：Host.allows_only_granted、Host.reader_sends_nothing、Host.reader_keys_nothing
+/// 証明：Host.allows_only_granted、Host.reader_sends_nothing、Host.reader_keys_nothing、Host.quiet_when_present
 #[must_use]
 pub fn step(state: State, event: Event) -> (State, Vec<Send>) {
+    let before: Vec<(Link, Status)> = state
+        .panes
+        .iter()
+        .map(|pane| (pane.link, pane.status()))
+        .collect();
+    let (next, sends) = moved(state, event);
+    let audience = if next.phones.is_empty() {
+        Audience::Away
+    } else {
+        Audience::Present
+    };
+    let notices = next.panes.iter().filter_map(|pane| {
+        let was = before.iter().find(|(link, _)| *link == pane.link);
+        let was = was.map_or(Status::Idle, |(_, status)| *status);
+        notice(was, pane.status(), audience)
+            .map(|waiting| Send::Notify(waiting, pane.folder.clone()))
+    });
+    let all = sends
+        .into_iter()
+        .chain(notices.collect::<Vec<_>>())
+        .collect();
+    (next, all)
+}
+
+fn moved(state: State, event: Event) -> (State, Vec<Send>) {
     match event {
         Event::PluginJoined(link, folder) => {
             let pane = Pane {

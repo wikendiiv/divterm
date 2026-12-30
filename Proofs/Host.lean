@@ -59,4 +59,39 @@ theorem reader_keys_nothing (grant : Grant) :
     keys grant = .through → grant ≠ .read := by
   cases grant <;> simp [keys]
 
+inductive Status where
+  | working | approval | question | plan | done | stopped | failed | idle
+deriving DecidableEq
+
+/-- つながっている iPhone が、あるか。 -/
+inductive Audience where
+  | away
+  | present
+deriving DecidableEq
+
+def waits : Status → Bool
+  | .approval => true
+  | .question => true
+  | .plan => true
+  | _ => false
+
+/-- 通知を送るか。`step.rs` の `notice` と同じ形。 -/
+def notice (before after : Status) (audience : Audience) : Bool :=
+  waits after && decide (before ≠ after) && decide (audience = .away)
+
+/-- 通知は、人の答えを待つ時だけ。 -/
+theorem notice_only_when_waiting (before after : Status) (audience : Audience) :
+    notice before after audience = true → waits after = true := by
+  cases before <;> cases after <;> cases audience <;> simp [notice, waits]
+
+/-- iPhone がつながっている間は、通知しない。 -/
+theorem quiet_when_present (before after : Status) :
+    notice before after .present = false := by
+  simp [notice]
+
+/-- 同じ様子のままなら、くり返さない。 -/
+theorem no_repeat (status : Status) (audience : Audience) :
+    notice status status audience = false := by
+  simp [notice]
+
 end Host
