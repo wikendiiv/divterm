@@ -13,7 +13,7 @@ use std::thread;
 use std::time::Duration;
 
 use super::{bark, herdr, keep, manifest, pair, place, table, view, vitals, wire};
-use crate::prim::Link;
+use crate::prim::{Link, Word};
 use crate::step::{Event, Grant, Send, State, step};
 
 const PORT: u16 = 47160;
@@ -207,6 +207,15 @@ fn deliver(wires: &mut HashMap<Link, (Role, Wire)>, sends: Vec<Send>) {
             Send::Plugin(link, order) => (link, wire::to_plugin(&order)),
             Send::Phone(link, note) => (link, wire::to_phone(&note)),
             Send::Screen(link, bytes) => (link, wire::to_screen(&bytes)),
+            Send::Shut(link) => (link, wire::to_shut()),
+            Send::Spawn(folder) => {
+                thread::spawn(move || {
+                    if let Err(error) = view::fresh(folder.as_ref().map(Word::text)) {
+                        eprintln!("divterm-next：端末を始められません：{error}");
+                    }
+                });
+                continue;
+            }
             Send::Keeper(link, session) => (link, wire::to_keeper(session.as_ref())),
             Send::Guest(link, reply) => {
                 // 届いた分を残して閉じると、相手は、答えを読む前に「切れた」とだけ知る

@@ -391,6 +391,15 @@ import Observation
     }
   }
 
+  /// iPhone が、新しい端末を頼んだ。見ていたペインの Space に、タブを足す。Space を頼まれたら、新しい Space に。
+  func openForPhone(isSpace: Bool, near: String?) {
+    if let near = near.flatMap(PaneName.init(text:)), desk.panes.contains(near) {
+      handle(.shownPane(near))
+    }
+    if isSpace { handle(.newSpace) }
+    if let name = fresh() { handle(.newTab(name)) }
+  }
+
   func perform(_ action: Action) {
     let opening = { (event: (PaneName) -> DeskEvent) in
       if let name = self.fresh() { self.handle(event(name)) }
@@ -446,6 +455,9 @@ import Observation
       onLine: { [weak self] value in
         let heard = Self.heard(value)
         let isOld = (value["hello"] as? [String: Any]).map { $0["tools"] == nil }
+        let open = (value["open"] as? [String: Any]).map {
+          (isSpace: $0["reach"] as? String == "space", near: $0["near"] as? String)
+        }
         let ask = (value["ask"] as? [String: Any]).flatMap {
           try? JSONSerialization.data(withJSONObject: $0)
         }
@@ -458,6 +470,7 @@ import Observation
           }
           let asked = ask.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
           if let asked { self.asked(asked) }
+          if let open { self.openForPhone(isSpace: open.isSpace, near: open.near) }
         }
       },
       onEnd: { [weak self] in

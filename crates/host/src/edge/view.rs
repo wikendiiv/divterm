@@ -120,6 +120,15 @@ pub fn list() -> io::Result<()> {
 
 /// 預かり役を、切り離して起こす。口ができるまで待つ。
 fn launch(name: &str, size: Size, order: &[String]) -> io::Result<()> {
+    launch_in(name, size, order, None)
+}
+
+fn launch_in(
+    name: &str,
+    size: Size,
+    order: &[String],
+    folder: Option<&std::path::Path>,
+) -> io::Result<()> {
     let socket = place::panes()?.join(format!("{name}.sock"));
     // もう動いていれば、そのまま使う。再起動の後に残った口は、消す
     if UnixStream::connect(&socket).is_ok() {
@@ -133,6 +142,9 @@ fn launch(name: &str, size: Size, order: &[String]) -> io::Result<()> {
         .arg(size.cols().to_string())
         .arg(size.rows().to_string())
         .args(order);
+    if let Some(folder) = folder {
+        keeper.current_dir(folder);
+    }
     keeper
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -173,6 +185,44 @@ pub fn spawn(rest: &[String]) -> io::Result<()> {
         .ok_or_else(bad)?;
     run::ensure_host()?;
     launch(name, size, order)
+}
+
+/// iPhone から頼まれた端末を 1 枚、新しい名前で始める。そばの端末が今いるフォルダで。なければ、ホームで。
+pub fn fresh(near: Option<&str>) -> io::Result<()> {
+    let since = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_millis());
+    // 口の道には長さの限りがあるので、名前は短くする（36 進）
+    let digits = b"0123456789abcdefghijklmnopqrstuvwxyz";
+    let mut left = since;
+    let mut short = Vec::new();
+    while left > 0 {
+        let digit = usize::try_from(left % 36)
+            .ok()
+            .and_then(|at| digits.get(at));
+        short.extend(digit.copied());
+        left /= 36;
+    }
+    short.reverse();
+    let name = format!("p{}", String::from_utf8_lossy(&short));
+    let size = Size::new(80, 24).ok_or_else(|| io::Error::other("大きさ"))?;
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    // 預かり役が、今いるフォルダを控えに書いている
+    let kept = near
+        .and_then(|near| {
+            place::panes()
+                .ok()
+                .map(|panes| panes.join(format!("{near}.json")))
+        })
+        .and_then(|record| std::fs::read_to_string(record).ok())
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .and_then(|record| record.get("folder")?.as_str().map(str::to_owned));
+    let folder = kept
+        .map(std::path::PathBuf::from)
+        .filter(|folder| folder.is_dir())
+        .or(home)
+        .ok_or_else(|| io::Error::other("HOME がありません"))?;
+    launch_in(&name, size, &[], Some(&folder))
 }
 
 /// 預かり役を、この端末から切り離して起こし、そこにつなぐ。

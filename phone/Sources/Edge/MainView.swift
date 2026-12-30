@@ -37,6 +37,7 @@ struct MainView: View {
       }
       .clipped()
       .animation(.easeInOut(duration: 0.22), value: model.drawer)
+      if model.drawer == .closed { PageDots(store: store) }
       FooterView(usage: model.usage, vitals: model.vitals)
     }
   }
@@ -46,7 +47,8 @@ struct MainView: View {
       switch pane.face {
       case .agent:
         VStack(spacing: 0) {
-          ChatView(store: store, pane: pane)
+          // 会話は縦にしか動かないので、横に払うと、隣のペインへ移る
+          ChatView(store: store, pane: pane).simultaneousGesture(PageDots.swipe(store))
           InputBar(store: store, pane: pane)
         }
       case .term(let size):
@@ -116,6 +118,50 @@ struct HeaderView: View {
     }
     .padding(4).frame(height: 52).background(Ink.board, ignoresSafeAreaEdges: .top)
     .overlay(alignment: .bottom) { Ink.face.frame(height: 1) }
+  }
+}
+
+/// ホーム画面の下の点と同じ。隣にペインがあることと、今どこにいるかを見せる。点を押すか、この帯を横に払うと移る。
+struct PageDots: View {
+  let store: Store
+
+  /// 横に払ったら、隣のペインへ。縦の動きが大きい時は、何もしない。
+  static func swipe(_ store: Store) -> some Gesture {
+    DragGesture(minimumDistance: 24).onEnded { drag in
+      let across = drag.translation.width
+      guard abs(across) > 48, abs(across) > abs(drag.translation.height) * 2 else { return }
+      if let next = store.model.neighbor(across < 0 ? .ahead : .back) {
+        store.handle(.opened(next.id))
+      }
+    }
+  }
+
+  var body: some View {
+    let model = store.model
+    let same = model.siblings
+    if same.count > 1 {
+      HStack(spacing: 0) {
+        Text(model.neighbor(.back) == nil ? " " : "‹").frame(width: 28)
+        Spacer(minLength: 0)
+        HStack(spacing: 9) {
+          ForEach(same) { pane in
+            let isHere = pane.id == model.pane?.id
+            Circle()
+              .fill(isHere ? Ink.text : pane.status.needsAnswer == .yes ? Ink.peach : Ink.edge)
+              .frame(width: isHere ? 8 : 6, height: isHere ? 8 : 6)
+              .frame(width: 14, height: 26).contentShape(Rectangle())
+              .onTapGesture { store.handle(.opened(pane.id)) }
+          }
+        }
+        Spacer(minLength: 0)
+        Text(model.neighbor(.ahead) == nil ? " " : "›").frame(width: 28)
+      }
+      .font(.bold14).foregroundStyle(Ink.mid)
+      .frame(height: 26).frame(maxWidth: .infinity).background(Ink.board)
+      .contentShape(Rectangle()).gesture(Self.swipe(store))
+      .accessibilityLabel(
+        "ペイン \((same.firstIndex { $0.id == model.pane?.id } ?? 0) + 1)／\(same.count)。横に払うと移ります")
+    }
   }
 }
 

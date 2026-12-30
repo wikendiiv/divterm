@@ -128,6 +128,17 @@ pub enum Event {
         pane: Link,
         bytes: Bytes,
     },
+    /// iPhone が、端末を閉じた。
+    Shut {
+        phone: Link,
+        pane: Link,
+    },
+    /// iPhone が、新しい端末を頼んだ。`near` は、今見ているペイン。
+    Wanted {
+        phone: Link,
+        near: Option<Link>,
+        reach: Reach,
+    },
     Told(Link, News),
     Chatted(Link, Message),
     Asked(Link, Option<CallId>, Vec<Ask>),
@@ -169,6 +180,13 @@ pub enum Event {
         choice: Choice,
         body: Json,
     },
+}
+
+/// 新しい端末を、どこに開くか。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reach {
+    Tab,
+    Space,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -216,6 +234,8 @@ pub enum Note {
     Phones(Count),
     /// herdr の道具の頼み。PC のアプリが答える。
     Asked(Link, Json),
+    /// iPhone が、新しい端末を頼んだ。並びを持つ PC のアプリが開く。そばのペインの名前も言う。
+    Open(Reach, Option<Word>),
 }
 
 /// 互換の口への答え。
@@ -238,6 +258,10 @@ pub enum Send {
     Keeper(Link, Option<Word>),
     /// 端末に打つ。
     Screen(Link, Bytes),
+    /// 端末を閉じる。中のプログラムも終わる。
+    Shut(Link),
+    /// PC のアプリがない時に、端末を 1 枚始める。そばの端末の名前が分かれば、同じフォルダで。
+    Spawn(Option<Word>),
     /// 互換の口に答えて、閉じる。
     Guest(Link, Reply),
 }
@@ -793,6 +817,27 @@ fn moved(state: State, event: Event) -> (State, Vec<Send>) {
             let sends = match (keys(state.grant(phone)), state.screen(pane)) {
                 (Passage::Through, Some(_)) => vec![Send::Screen(pane, bytes)],
                 (Passage::Held, _) | (_, None) => Vec::new(),
+            };
+            (state, sends)
+        }
+        Event::Shut { phone, pane } => {
+            let sends = match (keys(state.grant(phone)), state.screen(pane)) {
+                (Passage::Through, Some(_)) => vec![Send::Shut(pane)],
+                (Passage::Held, _) | (_, None) => Vec::new(),
+            };
+            (state, sends)
+        }
+        Event::Wanted { phone, near, reach } => {
+            let screen = near.and_then(|near| state.screen(near));
+            let sends = match (keys(state.grant(phone)), state.desk()) {
+                (Passage::Held, _) => Vec::new(),
+                (Passage::Through, Some(desk)) => {
+                    let name = screen.map(|screen| screen.id.clone());
+                    vec![Send::Phone(desk, Note::Open(reach, name))]
+                }
+                (Passage::Through, None) => {
+                    vec![Send::Spawn(screen.map(|screen| screen.id.clone()))]
+                }
             };
             (state, sends)
         }

@@ -177,6 +177,12 @@ struct Model: Sendable {
     usage: .unknown, vitals: .unknown)
 }
 
+/// 並びの、前か後ろか。
+enum Way: Hashable, Sendable {
+  case back
+  case ahead
+}
+
 enum Event: Sendable {
   case linked(LinkState)
   case hello(Grant)
@@ -224,10 +230,20 @@ extension Model {
     }
   }
 
-  /// 同じタブに並ぶペイン。
+  /// 横に並べて、指で送って替えられるペイン。同じ Space の全部。
   var siblings: [Pane] {
     guard let pane else { return [] }
-    return panes.filter { $0.space == pane.space && $0.tab == pane.tab }
+    return panes.filter { $0.space == pane.space }
+  }
+
+  /// 今のペインから、並びの前か後ろへ。端なら、動かない。
+  func neighbor(_ way: Way) -> Pane? {
+    let same = siblings
+    guard let at = same.firstIndex(where: { $0.id == pane?.id }) else { return nil }
+    switch way {
+    case .back: return at > 0 ? same[at - 1] : nil
+    case .ahead: return at < same.count - 1 ? same[at + 1] : nil
+    }
   }
 
   func with(

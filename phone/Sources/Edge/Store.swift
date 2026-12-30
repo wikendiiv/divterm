@@ -66,9 +66,35 @@ import Security
     connect(pairing, from: model.with(link: .connecting))
   }
 
+  /// 新しい端末を頼んだ時に、もうあったペイン。頼んでいなければ nil。
+  private var known: Set<PaneID>?
+
+  /// 今見ている端末を閉じる。
+  func closePane() {
+    guard model.grant != .read, case .pane(let pane) = model.current else { return }
+    net?.send(Wire.close(pane))
+  }
+
+  /// 新しい端末を頼む。できたら、そこへ移る。
+  func open(isSpace: Bool) {
+    guard model.grant != .read else { return }
+    known = Set(model.panes.map(\.id))
+    let near: PaneID? = if case .pane(let pane) = model.current { pane } else { nil }
+    net?.send(Wire.open(near: near, isSpace: isSpace))
+  }
+
   func handle(_ event: Event) {
     let (next, effects) = reduce(model, event)
     model = next
+    // 頼んだ端末が一覧に出たら、そこを開く
+    if case .panes(let panes) = event, let before = known,
+      let made = panes.first(where: { !before.contains($0.id) })
+    {
+      known = nil
+      handle(.opened(made.id))
+      handle(.closedDrawer)
+      return
+    }
     for effect in effects {
       switch effect {
       case .watch(let pane): net?.send(Wire.watch(pane))

@@ -52,6 +52,18 @@ enum Wire {
     return line(["answer": ["pane": pane.number, "answer": answer]])
   }
 
+  /// 端末を閉じる。中のプログラムも終わる。
+  static func close(_ pane: PaneID) -> String {
+    line(["close": pane.number])
+  }
+
+  /// 新しい端末を頼む。`near` は、今見ているペイン。
+  static func open(near: PaneID?, isSpace: Bool) -> String {
+    let reach = isSpace ? "space" : "tab"
+    guard let near else { return line(["open": ["reach": reach]]) }
+    return line(["open": ["reach": reach, "near": near.number]])
+  }
+
   static func key(_ pane: PaneID, _ bytes: Bytes) -> String {
     line(["key": ["pane": pane.number, "data": bytes.data.base64EncodedString()]])
   }

@@ -12,6 +12,14 @@ struct DrawerView: View {
         rail(model)
         list(model)
       }
+      if model.grant != .read {
+        HStack(spacing: 8) {
+          addButton("＋ タブ") { store.open(isSpace: false) }
+          addButton("＋ Space") { store.open(isSpace: true) }
+        }
+        .padding(.horizontal, 10).padding(.vertical, 8)
+        .overlay(alignment: .top) { Ink.face.frame(height: 1) }
+      }
       Button("この Mac とのつながりをやめる") { store.unpair() }
         .buttonStyle(.plain).foregroundStyle(Ink.dim).lineLimit(1)
         .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading).padding(.horizontal, 12)
@@ -20,6 +28,15 @@ struct DrawerView: View {
     .frame(width: 316).background(Ink.board)
     .overlay(alignment: .trailing) { Ink.edge.frame(width: 1) }
     .shadow(color: .black.opacity(0.4), radius: 10, x: 6)
+  }
+
+  private func addButton(_ text: String, _ act: @escaping () -> Void) -> some View {
+    Button(action: act) {
+      Text(text).font(.bold14).foregroundStyle(Ink.blue)
+        .frame(maxWidth: .infinity, minHeight: 40)
+        .background(Ink.face, in: RoundedRectangle(cornerRadius: 6))
+    }
+    .buttonStyle(.plain)
   }
 
   private func rail(_ model: Model) -> some View {

@@ -7,8 +7,8 @@ use serde_json::{Value, json};
 
 use crate::prim::{Bytes, CallId, Json, Link, Size, TurnNumber, Word};
 use crate::step::{
-    Ask, AskKind, Choice, Doing, Ended, Event, Grant, Message, News, Note, Order, Reply, Row,
-    ScreenRow, Status, Tail, Typed, Whole,
+    Ask, AskKind, Choice, Doing, Ended, Event, Grant, Message, News, Note, Order, Reach, Reply,
+    Row, ScreenRow, Status, Tail, Typed, Whole,
 };
 
 /// herdr の道具と話す形の版。違うと、本物の `herdr` の命令は、頼む前にあきらめる。
@@ -297,6 +297,20 @@ pub fn from_phone(phone: Link, line: &str) -> Option<Event> {
             Typed::Stop(word(stop, "talk")?, turn),
         ));
     }
+    if let Some(pane) = value.get("close").and_then(Value::as_u64) {
+        return Some(Event::Shut {
+            phone,
+            pane: Link::new(pane)?,
+        });
+    }
+    if let Some(open) = value.get("open") {
+        let is_space = open.get("reach").and_then(Value::as_str) == Some("space");
+        return Some(Event::Wanted {
+            phone,
+            near: open.get("near").and_then(Value::as_u64).and_then(Link::new),
+            reach: if is_space { Reach::Space } else { Reach::Tab },
+        });
+    }
     if let Some(key) = value.get("key") {
         return Some(Event::Keyed {
             phone,
@@ -381,6 +395,11 @@ fn chat(pane: Link, message: &Message) -> String {
     )
 }
 
+/// 預かり役に、端末を閉じるよう頼む 1 行。
+pub fn to_shut() -> String {
+    json!({"close": true}).to_string()
+}
+
 pub fn to_phone(note: &Note) -> String {
     match note {
         Note::Asked(guest, request) => format!(
@@ -413,5 +432,12 @@ pub fn to_phone(note: &Note) -> String {
         Note::Usage(usage) => format!("{{\"usage\":{}}}", usage.text()),
         Note::Vitals(vitals) => format!("{{\"host\":{}}}", vitals.text()),
         Note::Phones(count) => json!({"phones": count.number()}).to_string(),
+        Note::Open(reach, near) => {
+            let reach = match reach {
+                Reach::Tab => "tab",
+                Reach::Space => "space",
+            };
+            json!({"open": {"reach": reach, "near": near.as_ref().map(Word::text)}}).to_string()
+        }
     }
 }

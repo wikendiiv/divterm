@@ -101,6 +101,8 @@ struct TermView: View {
     ("PgDn", "\u{1b}[6~"),
   ]
 
+  @State private var isClosing = false
+
   var body: some View {
     VStack(spacing: 0) {
       ScrollView([.horizontal, .vertical]) {
@@ -110,6 +112,11 @@ struct TermView: View {
       .onTapGesture { _ = store.screen.view.becomeFirstResponder() }
       ScrollView(.horizontal, showsIndicators: false) {
         HStack(spacing: 4) {
+          Button("閉じる") { isClosing = true }
+            .font(.small12).foregroundStyle(Ink.red)
+            .frame(minWidth: 48, minHeight: 34)
+            .background(Ink.face, in: RoundedRectangle(cornerRadius: 4))
+            .accessibilityLabel("この端末を閉じる")
           ForEach(Self.keys, id: \.0) { key in
             Button(key.0) { store.screen.send(key.1) }
               .font(.small12).foregroundStyle(Ink.text)
@@ -124,6 +131,12 @@ struct TermView: View {
       }
       .frame(height: 42).background(Ink.board)
       .disabled(store.model.grant == .read)
+      .confirmationDialog(
+        "この端末を閉じますか。中で動いているものも終わります。", isPresented: $isClosing, titleVisibility: .visible
+      ) {
+        Button("閉じる", role: .destructive) { store.closePane() }
+        Button("やめる", role: .cancel) {}
+      }
     }
   }
 }
