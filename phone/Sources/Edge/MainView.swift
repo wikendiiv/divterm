@@ -21,108 +21,138 @@ struct MainView: View {
   var body: some View {
     let model = store.model
     VStack(spacing: 0) {
-      HeaderView(store: store)
-      if model.link != .online {
-        Text(model.link == .connecting ? "Mac につないでいます…" : "Mac とつながりません。つなぎ直しています…")
-          .font(.small12).foregroundStyle(Ink.peach)
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .padding(.horizontal, 10).padding(.vertical, 4).background(Ink.floor)
+      if model.place == .pane, let slot = model.slot, let pane = model.pane {
+        PaneHeader(store: store, slot: slot, pane: pane)
+        LinkBanner(link: model.link)
+        content(pane).opacity(model.link == .online ? 1 : 0.5)
+        PaneDots(store: store)
+      } else if case .tabs(let space) = model.place, model.spaces.contains(space) {
+        TabsView(store: store, space: space)
+        FooterView(usage: model.usage, vitals: model.vitals)
+      } else {
+        SpacesView(store: store)
+        FooterView(usage: model.usage, vitals: model.vitals)
       }
-      ZStack(alignment: .leading) {
-        content(model).opacity(model.link == .online ? 1 : 0.5)
-        if case .open(let pick) = model.drawer {
-          Ink.floor.opacity(0.62).onTapGesture { store.handle(.closedDrawer) }
-          DrawerView(store: store, pick: pick).transition(.move(edge: .leading))
-        }
-      }
-      .clipped()
-      .animation(.easeInOut(duration: 0.22), value: model.drawer)
-      if model.drawer == .closed { PageDots(store: store) }
-      FooterView(usage: model.usage, vitals: model.vitals)
     }
   }
 
-  @ViewBuilder private func content(_ model: Model) -> some View {
-    if let pane = model.pane {
-      switch pane.face {
-      case .agent:
-        VStack(spacing: 0) {
-          // 会話は縦にしか動かないので、横に払うと、隣のペインへ移る
-          ChatView(store: store, pane: pane).simultaneousGesture(PageDots.swipe(store))
-          InputBar(store: store, pane: pane)
-        }
-      case .term(let size):
-        TermView(store: store, size: size)
+  @ViewBuilder private func content(_ pane: Pane) -> some View {
+    switch pane.face {
+    case .agent:
+      VStack(spacing: 0) {
+        // 会話は縦にしか動かないので、横に払うと、隣のペインへ移る
+        ChatView(store: store, pane: pane).simultaneousGesture(PaneDots.swipe(store))
+        InputBar(store: store, pane: pane)
       }
-    } else if model.link != .online {
-      VStack(alignment: .leading, spacing: 8) {
-        Text("Mac とつながっていません").font(.bold14)
-        Text("Mac と iPhone の Tailscale が入か、確かめます。").foregroundStyle(Ink.mid)
-        Text("Tailscale の決まり（ACL）で、iPhone から Mac の 47160 番が通ることも要ります。")
-          .foregroundStyle(Ink.mid)
-      }
-      .padding(16).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    } else {
-      VStack(alignment: .leading, spacing: 8) {
-        Text("動いている claude も端末もありません").font(.bold14)
-        Text("Mac のターミナルで、次のように始めます。").foregroundStyle(Ink.mid)
-        Text("$ divterm-next claude\n$ divterm-next shell").padding(.horizontal, 8).padding(
-          .vertical, 6
-        )
-        .background(Ink.floor, in: RoundedRectangle(cornerRadius: 4))
-      }
-      .padding(16).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    case .term(let size):
+      TermView(store: store, size: size)
     }
   }
 }
 
-struct HeaderView: View {
-  let store: Store
+/// つながっていない時の 1 行。
+struct LinkBanner: View {
+  let link: LinkState
 
   var body: some View {
-    let model = store.model
-    let isOpen = model.drawer != .closed
-    let pane = model.pane
-    let same = model.siblings
-    let at = same.firstIndex { $0.id == pane?.id }
+    if link != .online {
+      Text(link == .connecting ? "Mac につないでいます…" : "Mac とつながりません。つなぎ直しています…")
+        .font(.small12).foregroundStyle(Ink.peach)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 10).padding(.vertical, 4).background(Ink.floor)
+    }
+  }
+}
+
+/// 丸い 44 のボタンの見た目。
+struct RoundFace: View {
+  let text: String
+  var color = Ink.text
+
+  var body: some View {
+    Text(text).font(.system(size: 20, weight: .bold)).foregroundStyle(color)
+      .frame(width: 44, height: 44).background(Ink.face, in: Circle())
+  }
+}
+
+/// ペインの上の行。‹ で、タブの一覧へ戻る。
+struct PaneHeader: View {
+  let store: Store
+  let slot: Slot
+  let pane: Pane
+  @State private var isClosing = false
+
+  var body: some View {
+    let isAgent = pane.face == .agent
+    let canType = store.model.grant != .read
     HStack(spacing: 6) {
-      SquareButton(
-        text: isOpen ? "×" : "≡", color: isOpen ? Ink.ground : Ink.text,
-        fill: isOpen ? Ink.blue : Ink.face, border: isOpen ? Ink.blue : Ink.edge
-      ) { store.handle(.toggledDrawer) }
-      .accessibilityLabel(isOpen ? "切替画面を閉じる" : "切替画面を開く")
+      Button {
+        store.handle(.backed)
+      } label: {
+        RoundFace(text: "‹")
+      }
+      .buttonStyle(.plain).accessibilityLabel("タブの一覧へ戻る")
+      Text(isAgent ? "✳" : "$").font(.bold14).foregroundStyle(Ink.floor)
+        .frame(width: 30, height: 30)
+        .background(isAgent ? Ink.peach : Ink.mid, in: RoundedRectangle(cornerRadius: 8))
       VStack(alignment: .leading, spacing: 0) {
-        Text(isOpen ? "切替" : pane.map { "\($0.space.text) › \($0.tab.text)" } ?? "DivTerm")
-          .font(.bold14)
-        if let pane {
-          let place = "\(pane.space.text) › \(pane.tab.text) › \((at ?? 0) + 1)"
-          let state =
-            pane.status == .idle
-            ? pane.label.text : "\(pane.status.mark) \(pane.label.text) · \(pane.status.word)"
-          Text(isOpen ? "いま \(place)" : state)
-            .foregroundStyle(isOpen ? Ink.dim : pane.status.color)
+        Text(isAgent ? "Claude Code" : pane.label.text).font(.system(size: 16, weight: .bold))
+        if pane.status == .idle {
+          Text("\(slot.space.text) › \(slot.tab.text)").font(.small12).foregroundStyle(Ink.mid)
+        } else {
+          Text("\(pane.status.phrase) · \(slot.tab.text)").font(.small12)
+            .foregroundStyle(pane.status.color)
         }
       }
       .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-      if !isOpen, let at, !same.isEmpty {
-        HStack(spacing: 2) {
-          SquareButton(text: "◂", isOff: at == 0) { store.handle(.opened(same[at - 1].id)) }
-            .accessibilityLabel("同じタブの前のペイン")
-          Text("\(at + 1)/\(same.count)").foregroundStyle(Ink.mid).frame(minWidth: 28)
-          SquareButton(text: "▸", isOff: at >= same.count - 1) {
-            store.handle(.opened(same[at + 1].id))
-          }
-          .accessibilityLabel("同じタブの次のペイン")
+      if let term = slot.term, let agent = slot.agent {
+        HStack(spacing: 0) {
+          face("会話", isOn: isAgent) { store.handle(.opened(agent.id)) }
+          face("端末", isOn: !isAgent) { store.handle(.opened(term.id)) }
         }
+        .padding(2).background(Ink.face, in: Capsule())
       }
+      Menu {
+        if !isAgent, canType {
+          Button("貼り付け") {
+            if let text = UIPasteboard.general.string { store.screen.send(text) }
+          }
+        }
+        if slot.term != nil, canType {
+          Button("このペインを閉じる", role: .destructive) { isClosing = true }
+        }
+        Button("Space の一覧へ") {
+          store.handle(.backed)
+          store.handle(.backed)
+        }
+      } label: {
+        RoundFace(text: "⋯")
+      }
+      .accessibilityLabel("このペインの操作")
     }
-    .padding(4).frame(height: 52).background(Ink.board, ignoresSafeAreaEdges: .top)
+    .padding(.horizontal, 8).frame(height: 56).background(Ink.board, ignoresSafeAreaEdges: .top)
     .overlay(alignment: .bottom) { Ink.face.frame(height: 1) }
+    .confirmationDialog(
+      "このペインを閉じますか。中で動いているものも終わります。", isPresented: $isClosing, titleVisibility: .visible
+    ) {
+      Button("閉じる", role: .destructive) { store.closePane() }
+      Button("やめる", role: .cancel) {}
+    }
+  }
+
+  private func face(_ text: String, isOn: Bool, _ act: @escaping () -> Void) -> some View {
+    Button(action: act) {
+      Text(text).font(.small12).fontWeight(isOn ? .bold : .regular)
+        .foregroundStyle(isOn ? Ink.floor : Ink.mid)
+        .padding(.horizontal, 10).frame(height: 32)
+        .background(isOn ? Ink.blue : .clear, in: Capsule())
+    }
+    .buttonStyle(.plain)
   }
 }
 
-/// ホーム画面の下の点と同じ。隣にペインがあることと、今どこにいるかを見せる。点を押すか、この帯を横に払うと移る。
-struct PageDots: View {
+/// 同じタブのペイン。名前つきの点。押すか、会話を横に払うと移る。
+struct PaneDots: View {
   let store: Store
 
   /// 横に払ったら、隣のペインへ。縦の動きが大きい時は、何もしない。
@@ -131,7 +161,7 @@ struct PageDots: View {
       let across = drag.translation.width
       guard abs(across) > 48, abs(across) > abs(drag.translation.height) * 2 else { return }
       if let next = store.model.neighbor(across < 0 ? .ahead : .back) {
-        store.handle(.opened(next.id))
+        store.handle(.opened(next.front.id))
       }
     }
   }
@@ -140,27 +170,31 @@ struct PageDots: View {
     let model = store.model
     let same = model.siblings
     if same.count > 1 {
-      HStack(spacing: 0) {
-        Text(model.neighbor(.back) == nil ? " " : "‹").frame(width: 28)
-        Spacer(minLength: 0)
-        HStack(spacing: 9) {
-          ForEach(same) { pane in
-            let isHere = pane.id == model.pane?.id
-            Circle()
-              .fill(isHere ? Ink.text : pane.status.needsAnswer == .yes ? Ink.peach : Ink.edge)
-              .frame(width: isHere ? 8 : 6, height: isHere ? 8 : 6)
-              .frame(width: 14, height: 26).contentShape(Rectangle())
-              .onTapGesture { store.handle(.opened(pane.id)) }
+      ScrollView(.horizontal, showsIndicators: false) {
+        HStack(spacing: 6) {
+          ForEach(same) { slot in
+            let isHere = slot.id == model.slot?.id
+            let isUrgent = slot.front.status.needsAnswer == .yes
+            Button {
+              store.handle(.opened(slot.front.id))
+            } label: {
+              HStack(spacing: 6) {
+                Circle().fill(isUrgent ? Ink.peach : isHere ? Ink.blue : Ink.edge)
+                  .frame(width: 8, height: 8)
+                Text(slot.agent == nil ? slot.anchor.label.text : "claude").font(.small12)
+                  .foregroundStyle(isHere ? Ink.text : Ink.mid).lineLimit(1)
+              }
+              .padding(.horizontal, 12).frame(height: 36)
+              .background(isHere ? Ink.face : .clear, in: Capsule())
+              .frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
           }
         }
-        Spacer(minLength: 0)
-        Text(model.neighbor(.ahead) == nil ? " " : "›").frame(width: 28)
+        .padding(.horizontal, 8).frame(maxWidth: .infinity)
       }
-      .font(.bold14).foregroundStyle(Ink.mid)
-      .frame(height: 26).frame(maxWidth: .infinity).background(Ink.board)
-      .contentShape(Rectangle()).gesture(Self.swipe(store))
-      .accessibilityLabel(
-        "ペイン \((same.firstIndex { $0.id == model.pane?.id } ?? 0) + 1)／\(same.count)。横に払うと移ります")
+      .frame(maxWidth: .infinity).background(Ink.board)
+      .overlay(alignment: .top) { Ink.face.frame(height: 1) }
     }
   }
 }

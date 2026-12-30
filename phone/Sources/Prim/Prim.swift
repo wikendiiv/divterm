@@ -27,6 +27,17 @@ struct TermSize: Hashable, Sendable {
 /// 端末を流れるバイト列。
 struct Bytes: Hashable, Sendable {
   let data: Data
+
+  /// 押してある鍵を、次の 1 字に効かせる。control は上の 3 ビットを落とす。option は前に ESC を置く。
+  func armed(_ armed: Armed) -> Bytes {
+    switch armed {
+    case .none: return self
+    case .option: return Bytes(data: Data([0x1b]) + data)
+    case .control:
+      guard data.count == 1, let byte = data.first, byte >= 0x40, byte < 0x7f else { return self }
+      return Bytes(data: Data([byte & 0x1f]))
+    }
+  }
 }
 
 /// 会話の印。回の番号は、これと組にして使う。

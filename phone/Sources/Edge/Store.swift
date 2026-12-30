@@ -28,10 +28,8 @@ import Security
       for word in what.split(separator: ",") {
         if let at = Int(word), model.panes.indices.contains(at) {
           handle(.opened(model.panes[at].id))
-        } else if word == "drawer" {
-          handle(.toggledDrawer)
-        } else if word == "attention" {
-          handle(.pickedRail(.attention))
+        } else if word == "back" {
+          handle(.backed)
         }
       }
     }
@@ -69,17 +67,20 @@ import Security
   /// 新しい端末を頼んだ時に、もうあったペイン。頼んでいなければ nil。
   private var known: Set<PaneID>?
 
-  /// 今見ている端末を閉じる。
+  /// 次に打つ 1 字に効かせる鍵。打ったら、外れる。
+  var armed = Armed.none
+
+  /// 今見ているペインを閉じる。`claude` を見ていても、動いている端末ごと閉じる。
   func closePane() {
-    guard model.grant != .read, case .pane(let pane) = model.current else { return }
-    net?.send(Wire.close(pane))
+    guard model.grant != .read, let term = model.slot?.term else { return }
+    net?.send(Wire.close(term.id))
+    handle(.backed)
   }
 
-  /// 新しい端末を頼む。できたら、そこへ移る。
-  func open(isSpace: Bool) {
+  /// 新しい端末を頼む。できたら、そこへ移る。`near` は、同じ所に開きたいペイン。
+  func open(isSpace: Bool, near: PaneID?) {
     guard model.grant != .read else { return }
     known = Set(model.panes.map(\.id))
-    let near: PaneID? = if case .pane(let pane) = model.current { pane } else { nil }
     net?.send(Wire.open(near: near, isSpace: isSpace))
   }
 
@@ -92,7 +93,6 @@ import Security
     {
       known = nil
       handle(.opened(made.id))
-      handle(.closedDrawer)
       return
     }
     for effect in effects {
@@ -109,8 +109,10 @@ import Security
 
   /// 今見ている端末に打つ。見るだけの時は、送らない。
   func key(_ bytes: Bytes) {
-    guard model.grant != .read, case .pane(let pane) = model.current else { return }
-    net?.send(Wire.key(pane, bytes))
+    // 会話を見ている時も、打つ先は、動いている端末
+    guard model.grant != .read, let term = model.slot?.term else { return }
+    net?.send(Wire.key(term.id, bytes.armed(armed)))
+    armed = .none
   }
 
   private func connect(_ pairing: Pairing, from kept: Model = Model.start.with(link: .connecting)) {

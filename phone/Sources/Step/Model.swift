@@ -154,14 +154,32 @@ enum Current: Hashable, Sendable {
   case pane(PaneID)
 }
 
-enum RailPick: Hashable, Sendable {
-  case attention
-  case space(Label)
+/// 見ている段。Space の一覧 → その Space のタブ → ペイン。
+enum Place: Hashable, Sendable {
+  case spaces
+  case tabs(Label)
+  case pane
 }
 
-enum Drawer: Hashable, Sendable {
-  case closed
-  case open(RailPick)
+/// Mac の 1 つのペイン。端末と、その中で動く `claude` を、1 つに数える。
+struct Slot: Hashable, Sendable, Identifiable {
+  /// 置き場を決めるほう。端末があれば端末。
+  let anchor: Pane
+  let term: Pane?
+  let agent: Pane?
+
+  var id: PaneID { anchor.id }
+  /// 開いた時に見せるほう。`claude` がいれば、会話。
+  var front: Pane { agent ?? anchor }
+  var space: Label { anchor.space }
+  var tab: Label { anchor.tab }
+}
+
+/// 次に打つ 1 字に効かせる鍵。
+enum Armed: Hashable, Sendable {
+  case none
+  case control
+  case option
 }
 
 struct Model: Sendable {
@@ -170,12 +188,12 @@ struct Model: Sendable {
   let panes: [Pane]
   let current: Current
   let chat: Chat
-  let drawer: Drawer
+  let place: Place
   let usage: Usage
   let vitals: Vitals
 
   static let start = Model(
-    link: .unpaired, grant: .read, panes: [], current: .none, chat: .empty, drawer: .closed,
+    link: .unpaired, grant: .read, panes: [], current: .none, chat: .empty, place: .pane,
     usage: .unknown, vitals: .unknown)
 }
 
@@ -196,9 +214,8 @@ enum Event: Sendable {
   case output(PaneID, Bytes)
   case sized(PaneID, TermSize)
   case opened(PaneID)
-  case toggledDrawer
-  case closedDrawer
-  case pickedRail(RailPick)
+  case backed
+  case pickedSpace(Label)
 }
 
 enum Effect: Hashable, Sendable {
@@ -226,22 +243,53 @@ extension Model {
 
   var attention: [Pane] { panes.filter { $0.status.needsAnswer == .yes } }
 
+  /// 端末と、その中の `claude` を、1 つにまとめた並び。
+  var slots: [Slot] {
+    let agents = panes.filter { $0.face == .agent }
+    let terms = panes.filter { $0.face != .agent }
+    let housed = terms.map { term in
+      Slot(
+        anchor: term, term: term,
+        agent: agents.first { $0.host != nil && $0.host == term.host })
+    }
+    let loose = agents.filter { agent in
+      !terms.contains { $0.host != nil && $0.host == agent.host }
+    }
+    return housed + loose.map { Slot(anchor: $0, term: nil, agent: $0) }
+  }
+
+  /// 今見ているペインの入っている、Mac のペイン。
+  var slot: Slot? {
+    guard let pane else { return nil }
+    return slots.first { $0.term?.id == pane.id || $0.agent?.id == pane.id }
+  }
+
   var spaces: [Label] {
-    panes.reduce(into: [Label]()) { found, pane in
-      if !found.contains(pane.space) { found.append(pane.space) }
+    slots.reduce(into: [Label]()) { found, slot in
+      if !found.contains(slot.space) { found.append(slot.space) }
     }
   }
 
-  /// 横に並べて、指で送って替えられるペイン。同じ Space の全部。
-  var siblings: [Pane] {
-    guard let pane else { return [] }
-    return panes.filter { $0.space == pane.space }
+  func tabs(in space: Label) -> [Label] {
+    slots.filter { $0.space == space }.reduce(into: [Label]()) { found, slot in
+      if !found.contains(slot.tab) { found.append(slot.tab) }
+    }
+  }
+
+  func slots(in space: Label, tab: Label) -> [Slot] {
+    slots.filter { $0.space == space && $0.tab == tab }
+  }
+
+  /// 下の点に並べるペイン。同じタブの中。
+  var siblings: [Slot] {
+    guard let slot else { return [] }
+    return slots(in: slot.space, tab: slot.tab)
   }
 
   /// 今のペインから、並びの前か後ろへ。端なら、動かない。
-  func neighbor(_ way: Way) -> Pane? {
+  func neighbor(_ way: Way) -> Slot? {
     let same = siblings
-    guard let at = same.firstIndex(where: { $0.id == pane?.id }) else { return nil }
+    guard let at = same.firstIndex(where: { $0.id == slot?.id }) else { return nil }
     switch way {
     case .back: return at > 0 ? same[at - 1] : nil
     case .ahead: return at < same.count - 1 ? same[at + 1] : nil
@@ -250,11 +298,11 @@ extension Model {
 
   func with(
     link: LinkState? = nil, grant: Grant? = nil, panes: [Pane]? = nil, current: Current? = nil,
-    chat: Chat? = nil, drawer: Drawer? = nil, usage: Usage? = nil, vitals: Vitals? = nil
+    chat: Chat? = nil, place: Place? = nil, usage: Usage? = nil, vitals: Vitals? = nil
   ) -> Model {
     Model(
       link: link ?? self.link, grant: grant ?? self.grant, panes: panes ?? self.panes,
-      current: current ?? self.current, chat: chat ?? self.chat, drawer: drawer ?? self.drawer,
+      current: current ?? self.current, chat: chat ?? self.chat, place: place ?? self.place,
       usage: usage ?? self.usage, vitals: vitals ?? self.vitals)
   }
 }
@@ -284,6 +332,10 @@ func reduce(_ model: Model, _ event: Event) -> (Model, [Effect]) {
       return (listed.with(current: .pane(agent.id), chat: .empty), [.watch(agent.id)])
     }
     if listed.pane != nil { return (listed, []) }
+    // 見ていた `claude` が終わった。動いていた端末が残っていれば、そこを見せる
+    if let host = model.pane?.host, let term = panes.first(where: { $0.host == host }) {
+      return (listed.with(current: .pane(term.id), chat: .empty), [.watch(term.id)])
+    }
     // 見ていたペインが閉じた。待っているものを先に出す
     guard let first = listed.attention.first ?? panes.first else {
       return (listed.with(current: Current.none, chat: .empty), [])
@@ -313,19 +365,17 @@ func reduce(_ model: Model, _ event: Event) -> (Model, [Effect]) {
   case .sized(let pane, let size):
     return (model, model.current == .pane(pane) ? [.draw(.sized(size))] : [])
   case .opened(let pane):
-    if model.current == .pane(pane) { return (model.with(drawer: .closed), []) }
-    return (model.with(current: .pane(pane), chat: .empty, drawer: .closed), [.watch(pane)])
-  case .toggledDrawer:
-    switch model.drawer {
-    case .open: return (model.with(drawer: .closed), [])
-    case .closed:
-      // 開いた時は、今いる Space を選んでおく
-      let pick = model.pane.map { RailPick.space($0.space) } ?? .attention
-      return (model.with(drawer: .open(pick)), [])
+    if model.current == .pane(pane) { return (model.with(place: .pane), []) }
+    return (model.with(current: .pane(pane), chat: .empty, place: .pane), [.watch(pane)])
+  case .backed:
+    switch model.place {
+    case .pane:
+      // 戻ると、今いる Space のタブの一覧
+      return (model.with(place: model.slot.map { Place.tabs($0.space) } ?? .spaces), [])
+    case .tabs, .spaces:
+      return (model.with(place: .spaces), [])
     }
-  case .closedDrawer:
-    return (model.with(drawer: .closed), [])
-  case .pickedRail(let pick):
-    return (model.with(drawer: .open(pick)), [])
+  case .pickedSpace(let space):
+    return (model.with(place: .tabs(space)), [])
   }
 }

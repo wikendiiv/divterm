@@ -16,7 +16,7 @@ import UIKit
     view.nativeForegroundColor = UIColor(Ink.text)
     view.backgroundColor = UIColor(Ink.ground)
     view.installColors(Self.palette)
-    // 鍵の並びは、自前の帯で出す
+    // 鍵の帯は、自前で出す
     view.inputAccessoryView = nil
     view.isScrollEnabled = false
   }
@@ -59,6 +59,11 @@ import UIKit
     onKeys(Bytes(data: Data(text.utf8)))
   }
 
+  /// 矢印。中のプログラムが頼んだ形（ふつうか、アプリ用か）で送る。
+  func arrow(_ letter: String) {
+    send("\u{1b}" + (view.getTerminal().applicationCursor ? "O" : "[") + letter)
+  }
+
   nonisolated func send(source: TerminalView, data: ArraySlice<UInt8>) {
     let bytes = Bytes(data: Data(data))
     Task { @MainActor in self.onKeys(bytes) }
@@ -90,23 +95,17 @@ private struct TermHost: UIViewRepresentable {
   }
 }
 
-/// 端末のペイン。PC の大きさのまま出し、はみ出す分は、指でずらす。下に、ソフトの鍵盤にない鍵を並べる。
+/// 端末のペイン。PC の大きさのまま出し、はみ出す分は、指でずらす。押すと iPhone の鍵盤が出る。その上に、鍵盤にない鍵の帯。
 struct TermView: View {
   let store: Store
   let size: TermSize
 
-  private static let keys: [(String, String)] = [
-    ("esc", "\u{1b}"), ("tab", "\t"), ("^C", "\u{03}"), ("^Q", "\u{11}"), ("←", "\u{1b}[D"),
-    ("↓", "\u{1b}[B"), ("↑", "\u{1b}[A"), ("→", "\u{1b}[C"), ("PgUp", "\u{1b}[5~"),
-    ("PgDn", "\u{1b}[6~"),
-  ]
-
-  @State private var isClosing = false
-  /// ふつうの鍵盤で打つ 1 行。日本語の変換も、ここでできる。
+  /// 文を書いてから送る 1 行。出している時だけ。
+  @State private var isComposing = false
   @State private var line = ""
   @FocusState private var isTyping: Bool
 
-  /// 打った 1 行を送り、Enter を押す。空なら、Enter だけ。
+  /// 書いた 1 行を送り、Enter を押す。空なら、Enter だけ。
   private func submit() {
     store.screen.send(line + "\r")
     line = ""
@@ -119,65 +118,109 @@ struct TermView: View {
         TermHost(screen: store.screen, size: size).id(size)
       }
       .background(Ink.ground)
-      .onTapGesture { _ = store.screen.view.becomeFirstResponder() }
-      HStack(spacing: 6) {
-        Text("$").font(.bold14).foregroundStyle(Ink.green)
-        TextField(
-          "", text: $line,
-          prompt: Text("ここに打って、送る（日本語も）").foregroundStyle(Ink.dim)
-        )
+      .onTapGesture {
+        guard store.model.grant != .read else { return }
+        isComposing = false
+        _ = store.screen.view.becomeFirstResponder()
+      }
+      if isComposing { compose }
+      bar.disabled(store.model.grant == .read).opacity(store.model.grant == .read ? 0.4 : 1)
+    }
+  }
+
+  private var compose: some View {
+    HStack(spacing: 6) {
+      TextField("", text: $line, prompt: Text("書いてから、送る").foregroundStyle(Ink.dim))
         .focused($isTyping).textFieldStyle(.plain).autocorrectionDisabled()
         .textInputAutocapitalization(.never).submitLabel(.send)
         .onSubmit { submit() }
         .padding(.horizontal, 8).frame(minHeight: 40)
         .background(Ink.ground, in: RoundedRectangle(cornerRadius: 6))
         .overlay(RoundedRectangle(cornerRadius: 6).stroke(Ink.edge, lineWidth: 1))
+      Button {
+        submit()
+      } label: {
+        Text(line.isEmpty ? "⏎" : "送る").font(.bold14).foregroundStyle(Ink.ground)
+          .padding(.horizontal, 12).frame(height: 40)
+          .background(Ink.blue, in: RoundedRectangle(cornerRadius: 6))
+      }
+      .buttonStyle(.plain).accessibilityLabel(line.isEmpty ? "Enter を送る" : "書いた 1 行を送る")
+    }
+    .padding(.horizontal, 6).padding(.vertical, 4).background(Ink.board)
+  }
+
+  /// 鍵の帯。esc・⇥・ctrl・⌥｜← ↓ ↑ →｜書く・しまう。
+  private var bar: some View {
+    HStack(spacing: 6) {
+      pill {
+        key("esc", says: "escape") { store.screen.send("\u{1b}") }
+        cap("⇥", isOn: false).contentShape(Rectangle())
+          .onTapGesture { store.screen.send("\t") }
+          .onLongPressGesture { store.screen.send("\u{1b}[Z") }
+          .accessibilityAddTraits(.isButton).accessibilityLabel("tab。長く押すと shift と tab")
+        hold("ctrl", .control, says: "control。次の 1 字に効きます")
+        hold("⌥", .option, says: "option。次の 1 字に効きます")
+      }
+      pill {
+        key("←", says: "左") { store.screen.arrow("D") }
+        key("↓", says: "下") { store.screen.arrow("B") }
+        key("↑", says: "上") { store.screen.arrow("A") }
+        key("→", says: "右") { store.screen.arrow("C") }
+      }
+      pill {
         Button {
-          submit()
+          isComposing.toggle()
+          if isComposing {
+            isTyping = true
+          } else {
+            _ = store.screen.view.becomeFirstResponder()
+          }
         } label: {
-          Text(line.isEmpty ? "⏎" : "送る").font(.bold14).foregroundStyle(Ink.ground)
-            .padding(.horizontal, 12).frame(height: 40)
-            .background(Ink.blue, in: RoundedRectangle(cornerRadius: 6))
+          Image(systemName: "square.and.pencil").frame(width: 32, height: 40)
+            .foregroundStyle(isComposing ? Ink.blue : Ink.text)
         }
-        .buttonStyle(.plain).accessibilityLabel(line.isEmpty ? "Enter を送る" : "打った 1 行を送る")
-      }
-      .padding(.horizontal, 6).padding(.vertical, 4).background(Ink.board)
-      .disabled(store.model.grant == .read)
-      ScrollView(.horizontal, showsIndicators: false) {
-        HStack(spacing: 4) {
-          Button("閉じる") { isClosing = true }
-            .font(.small12).foregroundStyle(Ink.red)
-            .frame(minWidth: 48, minHeight: 34)
-            .background(Ink.face, in: RoundedRectangle(cornerRadius: 4))
-            .accessibilityLabel("この端末を閉じる")
-          ForEach(Self.keys, id: \.0) { key in
-            Button(key.0) { store.screen.send(key.1) }
-              .font(.small12).foregroundStyle(Ink.text)
-              .frame(minWidth: 40, minHeight: 34)
-              .background(Ink.face, in: RoundedRectangle(cornerRadius: 4))
+        .buttonStyle(.plain).accessibilityLabel("文を書いてから送る")
+        Button {
+          if store.screen.view.isFirstResponder || isTyping {
+            isTyping = false
+            isComposing = false
+            _ = store.screen.view.resignFirstResponder()
+          } else {
+            _ = store.screen.view.becomeFirstResponder()
           }
-          Button("⌨") {
-            // 1 字ずつ、そのまま打つ鍵盤（vim など）。出ていれば、しまう
-            if store.screen.view.isFirstResponder || isTyping {
-              isTyping = false
-              _ = store.screen.view.resignFirstResponder()
-            } else {
-              _ = store.screen.view.becomeFirstResponder()
-            }
-          }
-          .frame(minWidth: 40, minHeight: 34).foregroundStyle(Ink.mid)
-          .accessibilityLabel("1 字ずつ打つ鍵盤を、出す・しまう")
+        } label: {
+          Image(systemName: "keyboard.chevron.compact.down").frame(width: 32, height: 40)
         }
-        .padding(.horizontal, 6)
-      }
-      .frame(height: 42).background(Ink.board)
-      .disabled(store.model.grant == .read)
-      .confirmationDialog(
-        "この端末を閉じますか。中で動いているものも終わります。", isPresented: $isClosing, titleVisibility: .visible
-      ) {
-        Button("閉じる", role: .destructive) { store.closePane() }
-        Button("やめる", role: .cancel) {}
+        .buttonStyle(.plain).accessibilityLabel("鍵盤を、出す・しまう")
       }
     }
+    .frame(maxWidth: .infinity).padding(.horizontal, 6).padding(.vertical, 6)
+    .background(Ink.board)
+  }
+
+  private func pill<Keys: View>(@ViewBuilder _ keys: () -> Keys) -> some View {
+    HStack(spacing: 0) { keys() }.padding(.horizontal, 4).background(Ink.face, in: Capsule())
+  }
+
+  private func cap(_ text: String, isOn: Bool) -> some View {
+    Text(text).font(.system(size: 14, weight: isOn ? .bold : .regular, design: .monospaced))
+      .foregroundStyle(isOn ? Ink.floor : Ink.text)
+      .frame(minWidth: 32, minHeight: 32).padding(.horizontal, isOn ? 2 : 0)
+      .background(isOn ? Ink.blue : .clear, in: Capsule()).frame(height: 40)
+  }
+
+  private func key(_ text: String, says: String, _ act: @escaping () -> Void) -> some View {
+    Button(action: act) { cap(text, isOn: false).contentShape(Rectangle()) }
+      .buttonStyle(.plain).accessibilityLabel(says)
+  }
+
+  /// 押すと光り、次の 1 字に効く。もう 1 度押すと、外れる。
+  private func hold(_ text: String, _ armed: Armed, says: String) -> some View {
+    Button {
+      store.armed = store.armed == armed ? .none : armed
+    } label: {
+      cap(text, isOn: store.armed == armed).contentShape(Rectangle())
+    }
+    .buttonStyle(.plain).accessibilityLabel(says)
   }
 }
