@@ -123,6 +123,7 @@ struct TermView: View {
         isComposing = false
         _ = store.screen.view.becomeFirstResponder()
       }
+      PaneDots(store: store)
       if isComposing { compose }
       bar.disabled(store.model.grant == .read).opacity(store.model.grant == .read ? 0.4 : 1)
     }

@@ -25,7 +25,6 @@ struct MainView: View {
         PaneHeader(store: store, slot: slot, pane: pane)
         LinkBanner(link: model.link)
         content(pane).opacity(model.link == .online ? 1 : 0.5)
-        PaneDots(store: store)
       } else if case .tabs(let space) = model.place, model.spaces.contains(space) {
         TabsView(store: store, space: space)
         FooterView(usage: model.usage, vitals: model.vitals)
@@ -42,6 +41,8 @@ struct MainView: View {
       VStack(spacing: 0) {
         // 会話は縦にしか動かないので、横に払うと、隣のペインへ移る
         ChatView(store: store, pane: pane).simultaneousGesture(PaneDots.swipe(store))
+        // ペインの点は、打つ所の上。打つ所が、鍵盤のすぐ上に来る
+        PaneDots(store: store)
         InputBar(store: store, pane: pane)
       }
     case .term(let size):
