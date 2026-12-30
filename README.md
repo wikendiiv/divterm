@@ -27,7 +27,13 @@ Mac のアプリ（`mac/`）は最初の形です：横の一覧（`claude` の�
 
 キーは、今の DivTerm の設定（`~/.config/divterm/config` の `keybind`）を、そのまま読みます。まだない操作の行は、飛ばします。
 
-まだないもの：向きで選ぶペインの移動・大きさ替え・検索などの操作、herdr の道具（プラグイン・`vsmode`・作業ツリー）の互換。
+herdr の道具（`vn`・GitHub のプラグイン）のための口があります。設定に `herdr-compat = true` と書いた時だけ答えます。
+
+- ペインの中に `HERDR_SOCKET_PATH`・`HERDR_BIN_PATH`・`HERDR_PANE_ID`・`HERDR_TAB_ID`・`HERDR_WORKSPACE_ID`・`HERDR_ENV=1` を渡します。親から来た `HERDR_` は消すので、普段の herdr には話しかけません。
+- 答える頼み：ペイン・タブ・Space の一覧、タブの名前替え・移動・切替、隣のペインへの移動、大きさ替え、印（`vsmode=on`・`gh=…`）、知らせ、ペインを閉じる。
+- `herdr-plugin-ignore` に書いた操作は、何もせず成功を返します。
+
+まだないもの：プラグインの操作とペイン（`plugin:hd.github.toggle` など）、`vsmode` のキーの渡し方、右クリックの行き先、作業ツリー、検索・コピーなどの操作。
 
 ## 使う
 

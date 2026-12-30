@@ -3,6 +3,8 @@
 enum Action: Hashable, Sendable {
   case splitRight, splitDown
   case nextPane, previousPane, closePane
+  case focusPane(Toward)
+  case resizePane(Toward)
   case newTab, nextTab, previousTab
   case tabAt(Ordinal)
   case newSpace, nextSpace, previousSpace
@@ -50,9 +52,6 @@ private func named(_ name: Label) -> Action? {
     (Label(text: "previous_space"), .previousSpace),
     (Label(text: "toggle_sidebar"), .toggleSidebar),
     (Label(text: "reload_config"), .reloadConfig),
-    // 向きで選ぶ移動は、まだ前後で代える
-    (Label(text: "focus_pane:left"), .previousPane), (Label(text: "focus_pane:up"), .previousPane),
-    (Label(text: "focus_pane:right"), .nextPane), (Label(text: "focus_pane:down"), .nextPane),
   ]
   if let found = plain.first(where: { $0.0 == name }) { return found.1 }
   let parts = name.text.split(separator: ":", maxSplits: 1).map { Label(text: "\($0)") }
@@ -60,6 +59,8 @@ private func named(_ name: Label) -> Action? {
   if head.text == "goto_tab" { return Ordinal(text: value.text).map(Action.tabAt) }
   if head.text == "goto_space" { return Ordinal(text: value.text).map(Action.spaceAt) }
   if head.text == "text" { return .sendText(value) }
+  if head.text == "focus_pane" { return Toward(name: value.text).map(Action.focusPane) }
+  if head.text == "resize_pane" { return Toward(name: value.text).map(Action.resizePane) }
   return nil
 }
 
@@ -86,12 +87,26 @@ extension Keymap {
         (Label(text: "ctrl+b>v"), .splitRight), (Label(text: "super+shift+enter"), .splitRight),
         (Label(text: "super+d"), .splitRight), (Label(text: "ctrl+b>-"), .splitDown),
         (Label(text: "super+enter"), .splitDown), (Label(text: "super+shift+d"), .splitDown),
-        (Label(text: "ctrl+b>h"), .previousPane), (Label(text: "super+alt+left"), .previousPane),
-        (Label(text: "super+left"), .previousPane), (Label(text: "ctrl+b>k"), .previousPane),
-        (Label(text: "super+up"), .previousPane), (Label(text: "super+alt+up"), .previousPane),
-        (Label(text: "ctrl+b>j"), .nextPane), (Label(text: "super+down"), .nextPane),
-        (Label(text: "super+alt+down"), .nextPane), (Label(text: "ctrl+b>l"), .nextPane),
-        (Label(text: "super+alt+right"), .nextPane), (Label(text: "super+right"), .nextPane),
+        (Label(text: "ctrl+b>h"), .focusPane(.left)),
+        (Label(text: "super+alt+left"), .focusPane(.left)),
+        (Label(text: "super+left"), .focusPane(.left)), (Label(text: "ctrl+b>k"), .focusPane(.up)),
+        (Label(text: "super+up"), .focusPane(.up)), (Label(text: "super+alt+up"), .focusPane(.up)),
+        (Label(text: "ctrl+b>j"), .focusPane(.down)),
+        (Label(text: "super+down"), .focusPane(.down)),
+        (Label(text: "super+alt+down"), .focusPane(.down)),
+        (Label(text: "ctrl+b>l"), .focusPane(.right)),
+        (Label(text: "super+alt+right"), .focusPane(.right)),
+        (Label(text: "super+right"), .focusPane(.right)),
+        (Label(text: "ctrl+b><"), .resizePane(.left)),
+        (Label(text: "super+ctrl+left"), .resizePane(.left)),
+        (Label(text: "super+shift+left"), .resizePane(.left)),
+        (Label(text: "super+shift+down"), .resizePane(.down)),
+        (Label(text: "super+ctrl+down"), .resizePane(.down)),
+        (Label(text: "super+shift+up"), .resizePane(.up)),
+        (Label(text: "super+ctrl+up"), .resizePane(.up)),
+        (Label(text: "ctrl+b>>"), .resizePane(.right)),
+        (Label(text: "super+ctrl+right"), .resizePane(.right)),
+        (Label(text: "super+shift+right"), .resizePane(.right)),
         (Label(text: "ctrl+b>tab"), .nextPane), (Label(text: "super+]"), .nextPane),
         (Label(text: "ctrl+b>shift+tab"), .previousPane), (Label(text: "super+["), .previousPane),
         (Label(text: "ctrl+b>x"), .closePane), (Label(text: "super+w"), .closePane),

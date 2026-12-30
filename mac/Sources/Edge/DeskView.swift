@@ -28,15 +28,21 @@ struct TreeView: View {
       }
       .padding(2).background(Ink.ground)
       .overlay(alignment: .top) { (name == focus ? Ink.blue : Ink.face).frame(height: 1) }
-    case .split(.side, let first, let second):
-      HStack(spacing: 1) {
-        TreeView(store: store, tree: first, focus: focus)
-        TreeView(store: store, tree: second, focus: focus)
+    case .split(.side, let share, let first, let second):
+      GeometryReader { room in
+        HStack(spacing: 1) {
+          TreeView(store: store, tree: first, focus: focus)
+            .frame(width: max((room.size.width - 1) * CGFloat(share.percent) / 100, 1))
+          TreeView(store: store, tree: second, focus: focus)
+        }
       }
-    case .split(.stack, let first, let second):
-      VStack(spacing: 1) {
-        TreeView(store: store, tree: first, focus: focus)
-        TreeView(store: store, tree: second, focus: focus)
+    case .split(.stack, let share, let first, let second):
+      GeometryReader { room in
+        VStack(spacing: 1) {
+          TreeView(store: store, tree: first, focus: focus)
+            .frame(height: max((room.size.height - 1) * CGFloat(share.percent) / 100, 1))
+          TreeView(store: store, tree: second, focus: focus)
+        }
       }
     }
   }
@@ -55,9 +61,17 @@ struct SidebarView: View {
             Button {
               store.handle(.pickedSpace(space.id))
             } label: {
-              Text("Space \(space.name.text)").font(.bold13)
-                .foregroundStyle(isFront ? Ink.blue : Ink.mid)
-                .frame(maxWidth: .infinity, alignment: .leading)
+              HStack(spacing: 6) {
+                Text("Space \(space.name.text)").font(.bold13)
+                  .foregroundStyle(isFront ? Ink.blue : Ink.mid)
+                // 道具が付けた印（`gh` など）
+                let marks = (store.marks.spaces[space.id] ?? [:]).sorted {
+                  $0.key.text < $1.key.text
+                }
+                Text(marks.map(\.value.text).joined(separator: " ")).font(.small11)
+                  .foregroundStyle(Ink.peach).lineLimit(1)
+                Spacer()
+              }
             }
             .buttonStyle(.plain).padding(.horizontal, 8).padding(.top, 8)
             ForEach(space.tabs) { tab in
@@ -121,7 +135,7 @@ struct TabBarView: View {
         Button {
           store.handle(.pickedTab(tab.id))
         } label: {
-          Text("\(at + 1) \(store.sessions[tab.focus]?.folder.text ?? "…")")
+          Text("\(at + 1) \(store.title(of: tab).text)")
             .font(.small11).lineLimit(1).foregroundStyle(isFront ? Ink.text : Ink.dim)
             .padding(.horizontal, 12).frame(height: 26)
             .background(isFront ? Ink.ground : Ink.board)
@@ -160,6 +174,7 @@ struct DeskView: View {
           Text(store.board.phones.text).foregroundStyle(Ink.mid)
           Text("ペイン \(desk.panes.count)").foregroundStyle(Ink.dim)
           Text(store.trouble).foregroundStyle(Ink.peach)
+          Text(store.notice.text).foregroundStyle(Ink.green)
           Spacer()
         }
         .font(.small11).padding(.horizontal, 10).frame(height: 22).background(Ink.floor)

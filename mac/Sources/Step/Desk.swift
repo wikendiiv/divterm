@@ -11,14 +11,14 @@ enum Axis: Hashable, Sendable, Codable {
 /// 葉はペイン。枝は、2 つに分けた所。
 indirect enum Tree: Hashable, Sendable, Codable {
   case leaf(PaneName)
-  case split(Axis, Tree, Tree)
+  case split(Axis, Share, Tree, Tree)
 }
 
 extension Tree {
   var leaves: [PaneName] {
     switch self {
     case .leaf(let name): [name]
-    case .split(_, let first, let second): first.leaves + second.leaves
+    case .split(_, _, let first, let second): first.leaves + second.leaves
     }
   }
 
@@ -26,10 +26,10 @@ extension Tree {
   func splitting(_ axis: Axis, at target: PaneName, new: PaneName) -> Tree {
     switch self {
     case .leaf(let name):
-      name == target ? .split(axis, .leaf(name), .leaf(new)) : self
-    case .split(let other, let first, let second):
+      name == target ? .split(axis, .half, .leaf(name), .leaf(new)) : self
+    case .split(let other, let share, let first, let second):
       .split(
-        other, first.splitting(axis, at: target, new: new),
+        other, share, first.splitting(axis, at: target, new: new),
         second.splitting(axis, at: target, new: new))
     }
   }
@@ -39,13 +39,77 @@ extension Tree {
     switch self {
     case .leaf(let name):
       return name == target ? nil : self
-    case .split(let axis, let first, let second):
+    case .split(let axis, let share, let first, let second):
       switch (first.removing(target), second.removing(target)) {
-      case (.some(let one), .some(let other)): return .split(axis, one, other)
+      case (.some(let one), .some(let other)): return .split(axis, share, one, other)
       case (.some(let one), .none): return one
       case (.none, .some(let other)): return other
       case (.none, .none): return nil
       }
+    }
+  }
+
+  /// ペインごとの場所。証明：Desk.areas_are_leaves
+  func areas(in area: Area) -> [(PaneName, Area)] {
+    switch self {
+    case .leaf(let name):
+      return [(name, area)]
+    case .split(let axis, let share, let first, let second):
+      let (one, other) = axis == .side ? area.cutAcross(share) : area.cutDown(share)
+      return first.areas(in: one) + second.areas(in: other)
+    }
+  }
+
+  /// その向きで辺を接している、最初のペイン。証明：Desk.neighbor_is_leaf
+  func neighbor(of target: PaneName, _ toward: Toward) -> PaneName? {
+    let all = areas(in: .whole)
+    guard let own = all.first(where: { $0.0 == target })?.1 else { return nil }
+    return all.first { own.touches($0.1, toward) }?.0
+  }
+
+  /// この向きに分けた所の中に、`target` がある。
+  func covers(_ axis: Axis, _ target: PaneName) -> Bool {
+    switch self {
+    case .leaf:
+      false
+    case .split(let other, _, let first, let second):
+      (other == axis && leaves.contains(target)) || first.covers(axis, target)
+        || second.covers(axis, target)
+    }
+  }
+
+  /// `target` をいちばん近くで囲む境目を、その向きへ動かす。ペインは増えも減りもしない。
+  /// 証明：Desk.resize_keeps
+  func resizing(_ target: PaneName, _ toward: Toward) -> Tree {
+    switch self {
+    case .leaf:
+      return self
+    case .split(let other, let share, let first, let second):
+      let axis = toward.axis
+      let isNearest =
+        other == axis && leaves.contains(target) && !first.covers(axis, target)
+        && !second.covers(axis, target)
+      guard isNearest else {
+        return .split(other, share, first.resizing(target, toward), second.resizing(target, toward))
+      }
+      return .split(other, toward.moving(share), first, second)
+    }
+  }
+}
+
+extension Toward {
+  var axis: Axis {
+    switch self {
+    case .left, .right: .side
+    case .up, .down: .stack
+    }
+  }
+
+  /// 境目を、その向きへ動かした取り分。
+  func moving(_ share: Share) -> Share {
+    switch self {
+    case .right, .down: share.wider
+    case .left, .up: share.narrower
     }
   }
 }
@@ -55,6 +119,25 @@ struct Tab: Hashable, Sendable, Codable, Identifiable {
   let tree: Tree
   /// 打つ先。いつも、木の中にある。
   let focus: PaneName
+  /// 付けた名前。なければ、フォルダの名前を出す。
+  let label: Label?
+
+  init(id: TabID, tree: Tree, focus: PaneName, label: Label? = nil) {
+    self.id = id
+    self.tree = tree
+    self.focus = focus
+    self.label = label
+  }
+
+  func with(tree: Tree, focus: PaneName) -> Tab {
+    Tab(id: id, tree: tree, focus: focus, label: label)
+  }
+}
+
+/// 数字だけの名前は、名前なしに戻す。番号は、アプリが付ける。
+func named(_ label: Label) -> Label? {
+  let isNumber = label.text.allSatisfy(\.isNumber)
+  return isNumber ? nil : label
 }
 
 enum Front: Hashable, Sendable, Codable {
@@ -99,6 +182,14 @@ enum DeskEvent: Sendable {
   case stepSpace(Way)
   case tabAt(Ordinal)
   case spaceAt(Ordinal)
+  /// どの Space のタブでも、前に出す。
+  case shownTab(TabID)
+  case renamedTab(TabID, Label?)
+  /// 動かす前の並びで、この位置の前に置く。
+  case movedTab(TabID, Slot)
+  case closed(PaneName)
+  case focusToward(PaneName, Toward)
+  case resized(PaneName, Toward)
 }
 
 enum DeskEffect: Hashable, Sendable {
@@ -121,6 +212,17 @@ extension Space {
     Space(id: id, name: name, tabs: tabs, front: front)
   }
 
+  fileprivate func moving(_ id: TabID, to slot: Slot) -> Space {
+    guard let tab = tabs.first(where: { $0.id == id }), slot.index <= tabs.count else {
+      return self
+    }
+    let before = tabs.indices.contains(slot.index) ? tabs[slot.index].id : nil
+    guard before != id else { return self }
+    let rest = tabs.filter { $0.id != id }
+    let at = before.flatMap { before in rest.firstIndex { $0.id == before } } ?? rest.count
+    return with(tabs: Array(rest[..<at]) + [tab] + Array(rest[at...]), front: front)
+  }
+
   fileprivate func replacing(_ tab: Tab) -> Space {
     with(tabs: tabs.map { $0.id == tab.id ? tab : $0 }, front: front)
   }
@@ -131,7 +233,7 @@ extension Space {
       guard let tree = tab.tree.removing(name) else { return nil }
       let leaves = tree.leaves
       let focus = leaves.contains(tab.focus) ? tab.focus : (leaves.last ?? tab.focus)
-      return Tab(id: tab.id, tree: tree, focus: focus)
+      return tab.with(tree: tree, focus: focus)
     }
     let still = kept.contains { Front.tab($0.id) == front }
     let fallen = kept.last.map { Front.tab($0.id) } ?? Front.none
@@ -180,7 +282,7 @@ func reduce(_ desk: Desk, _ event: DeskEvent) -> (Desk, [DeskEffect]) {
     // 分ける先がなければ、新しいタブにする
     guard let tab = space.tab else { return reduce(desk, .newTab(name)) }
     let tree = tab.tree.splitting(axis, at: tab.focus, new: name)
-    let grown = space.replacing(Tab(id: tab.id, tree: tree, focus: name))
+    let grown = space.replacing(tab.with(tree: tree, focus: name))
     return (desk.replacing(grown), [.spawn(name), .focus(name)])
   case .close:
     return (desk, space.tab.map { [.close($0.focus)] } ?? [])
@@ -191,7 +293,7 @@ func reduce(_ desk: Desk, _ event: DeskEvent) -> (Desk, [DeskEffect]) {
     guard let tab = space.tab, tab.tree.leaves.contains(name), tab.focus != name else {
       return (desk, [])
     }
-    return (desk.replacing(space.replacing(Tab(id: tab.id, tree: tab.tree, focus: name))), [])
+    return (desk.replacing(space.replacing(tab.with(tree: tab.tree, focus: name))), [])
   case .pickedTab(let id):
     guard space.tabs.contains(where: { $0.id == id }) else { return (desk, []) }
     let next = desk.replacing(space.with(tabs: space.tabs, front: .tab(id)))
@@ -207,7 +309,7 @@ func reduce(_ desk: Desk, _ event: DeskEvent) -> (Desk, [DeskEffect]) {
   case .stepPane(let way):
     guard let tab = space.tab else { return (desk, []) }
     let focus = stepped(tab.tree.leaves, from: tab.focus, way)
-    let next = desk.replacing(space.replacing(Tab(id: tab.id, tree: tab.tree, focus: focus)))
+    let next = desk.replacing(space.replacing(tab.with(tree: tab.tree, focus: focus)))
     return (next, [.focus(focus)])
   case .stepTab(let way):
     guard let tab = space.tab else { return (desk, []) }
@@ -220,5 +322,37 @@ func reduce(_ desk: Desk, _ event: DeskEvent) -> (Desk, [DeskEffect]) {
   case .spaceAt(let at):
     guard desk.spaces.indices.contains(at.number - 1) else { return (desk, []) }
     return reduce(desk, .pickedSpace(desk.spaces[at.number - 1].id))
+  case .shownTab(let id):
+    guard let home = desk.spaces.first(where: { $0.tabs.contains { $0.id == id } }) else {
+      return (desk, [])
+    }
+    return reduce(desk.with(front: home.id), .pickedTab(id))
+  case .renamedTab(let id, let label):
+    let renamed = desk.spaces.map { each in
+      each.with(
+        tabs: each.tabs.map {
+          $0.id == id ? Tab(id: $0.id, tree: $0.tree, focus: $0.focus, label: label) : $0
+        }, front: each.front)
+    }
+    return (desk.with(spaces: renamed), [])
+  case .movedTab(let id, let slot):
+    return (desk.with(spaces: desk.spaces.map { $0.moving(id, to: slot) }), [])
+  case .closed(let name):
+    return (desk, desk.panes.contains(name) ? [.close(name)] : [])
+  case .focusToward(let from, let toward):
+    let homes = desk.spaces.flatMap(\.tabs).filter { $0.tree.leaves.contains(from) }
+    guard let home = homes.first, let next = home.tree.neighbor(of: from, toward) else {
+      return (desk, [])
+    }
+    let moved = desk.spaces.map { $0.replacing(home.with(tree: home.tree, focus: next)) }
+    let after = desk.with(spaces: moved)
+    return (after, after.tab?.id == home.id ? [.focus(next)] : [])
+  case .resized(let name, let toward):
+    let resized = desk.spaces.map { each in
+      each.with(
+        tabs: each.tabs.map { $0.with(tree: $0.tree.resizing(name, toward), focus: $0.focus) },
+        front: each.front)
+    }
+    return (desk.with(spaces: resized), [])
   }
 }

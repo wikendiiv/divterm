@@ -14,6 +14,9 @@ import Observation
   private(set) var trouble = ""
   private(set) var board = Board.empty
   private(set) var showsSidebar = true
+  private(set) var marks = Marks.empty
+  private(set) var manners = Manners.usual
+  private(set) var notice = Label(text: "")
   private var keymap = Keymap.standard
   private var lead: KeyStroke?
   private var host: KeeperLink?
@@ -48,6 +51,7 @@ import Observation
 
   /// 前の並びを読み、まだ動いているペインにつなぎ直す。
   func start() {
+    readConfig()
     let read = try? JSONDecoder().decode(Desk.self, from: Data(contentsOf: Self.saved))
     desk = read ?? Desk.start
     let alive = Self.alive()
@@ -64,7 +68,6 @@ import Observation
     }
     if let focus = desk.tab?.focus { focusSoon(focus) }
     listen()
-    readConfig()
     NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
       self?.pressed(event) == .some(true) ? nil : event
     }
@@ -102,6 +105,35 @@ import Observation
     }
   #endif
 
+  /// 端末の預かり役が控えた、今のフォルダ。
+  static func folder(of name: PaneName) -> String? {
+    let record = state.appendingPathComponent("panes/\(name.text).json")
+    let read = (try? Data(contentsOf: record)).flatMap {
+      try? JSONSerialization.jsonObject(with: $0)
+    }
+    return (read as? [String: Any])?["folder"] as? String
+  }
+
+  func reply(_ line: [String: Any]) { host?.send(line) }
+
+  func mark(pane: PaneName, _ given: [Mark]) { marks = marks.marking(pane: pane, given) }
+
+  func mark(space: SpaceID, _ given: [Mark]) { marks = marks.marking(space: space, given) }
+
+  /// 道具の知らせを、窓の中に、しばらく出す。
+  func notify(_ text: Label) {
+    notice = text
+    Task { @MainActor in
+      try? await Task.sleep(for: .seconds(6))
+      if self.notice == text { self.notice = Label(text: "") }
+    }
+  }
+
+  /// タブの名前。付けた名前がなければ、打つ先のフォルダ。
+  func title(of tab: Tab) -> Label {
+    tab.label ?? sessions[tab.focus]?.folder ?? Label(text: "…")
+  }
+
   func handle(_ event: DeskEvent) {
     let (next, effects) = reduce(desk, event)
     desk = next
@@ -119,13 +151,17 @@ import Observation
   private func readConfig() {
     let path = Self.home.appendingPathComponent(".config/divterm/config")
     let text = (try? String(contentsOf: path, encoding: .utf8)) ?? ""
-    let values = text.split(whereSeparator: \.isNewline).compactMap { line -> Label? in
+    let pairs = text.split(whereSeparator: \.isNewline).compactMap { line -> (String, String)? in
       let parts = line.split(separator: "=", maxSplits: 1).map {
         $0.trimmingCharacters(in: .whitespaces)
       }
-      guard parts.count == 2, parts[0] == "keybind" else { return nil }
-      return Label(text: parts[1])
+      return parts.count == 2 ? (parts[0], parts[1]) : nil
     }
+    let all = { (key: String) in pairs.filter { $0.0 == key }.map { Label(text: $0.1) } }
+    let values = all("keybind")
+    manners = Manners(
+      compat: all("herdr-compat").last == Label(text: "true") ? .on : .off,
+      ignored: Set(all("herdr-plugin-ignore")))
     let readings = values.map(reading)
     keymap = readings.reduce(Keymap.standard) { $0.applying($1) }
     let unknown = readings.filter { if case .unknown = $0 { true } else { false } }.count
@@ -179,6 +215,10 @@ import Observation
     case .splitRight: opening { .split(.side, $0) }
     case .splitDown: opening { .split(.stack, $0) }
     case .newTab: opening { .newTab($0) }
+    case .focusPane(let toward):
+      if let focus = desk.tab?.focus { handle(.focusToward(focus, toward)) }
+    case .resizePane(let toward):
+      if let focus = desk.tab?.focus { handle(.resized(focus, toward)) }
     case .nextPane: handle(.stepPane(.next))
     case .previousPane: handle(.stepPane(.previous))
     case .closePane: handle(.close)
@@ -204,9 +244,14 @@ import Observation
       socket: socket,
       onLine: { [weak self] value in
         let heard = Self.heard(value)
+        let ask = (value["ask"] as? [String: Any]).flatMap {
+          try? JSONSerialization.data(withJSONObject: $0)
+        }
         Task { @MainActor in
           guard let self else { return }
           self.board = heard(self.board)
+          let asked = ask.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
+          if let asked { self.asked(asked) }
         }
       },
       onEnd: { [weak self] in
@@ -284,18 +329,29 @@ import Observation
     sessions[name]?.stop()
     sessions[name] = nil
     handle(.ended(name))
+    marks = marks.keeping(desk.panes)
   }
 
   private func spawn(_ name: PaneName) {
     let cli = Self.cli
     let home = Self.home
+    // herdr の道具に見せるものは、設定で頼まれた時だけ渡す。親から来た分は、いつも消す
+    let space = desk.spaces.first { $0.panes.contains(name) }
+    let tab = space?.tabs.first { $0.tree.leaves.contains(name) }
+    let herdr: [String: String] =
+      manners.compat == .on
+      ? [
+        "DIVTERM_NEXT_HERDR": "1", "DIVTERM_NEXT_TAB": tab.map { "t\($0.id.number)" } ?? "",
+        "DIVTERM_NEXT_SPACE": space.map { "s\($0.id.number)" } ?? "",
+      ] : [:]
+    let ours = ["DIVTERM_NEXT_HERDR", "DIVTERM_NEXT_TAB", "DIVTERM_NEXT_SPACE"]
+    let inherited = ProcessInfo.processInfo.environment.filter { !ours.contains($0.key) }
     Task.detached {
       let process = Process()
       process.executableURL = cli
       process.arguments = ["spawn", name.text, "80", "24"]
       process.currentDirectoryURL = home
-      process.environment = ProcessInfo.processInfo.environment.merging(
-        ["HOME": home.path]) { $1 }
+      process.environment = inherited.merging(["HOME": home.path]) { $1 }.merging(herdr) { $1 }
       let failed: String
       do {
         try process.run()
