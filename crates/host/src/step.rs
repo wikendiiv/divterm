@@ -128,6 +128,11 @@ pub enum Event {
         pane: Link,
         bytes: Bytes,
     },
+    /// PC のアプリが、並びを言った。どの端末が、どの Space のどのタブにあるか。
+    Laid {
+        from: Link,
+        places: Vec<Place>,
+    },
     /// iPhone が、端末を閉じた。
     Shut {
         phone: Link,
@@ -182,6 +187,15 @@ pub enum Event {
     },
 }
 
+/// PC のアプリでの、端末の置き場。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Place {
+    /// 端末の名前。
+    pub pane: Word,
+    pub space: Word,
+    pub tab: Word,
+}
+
 /// 新しい端末を、どこに開くか。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reach {
@@ -222,7 +236,8 @@ pub struct ScreenRow {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Note {
     Hello(Grant),
-    Panes(Vec<Row>, Vec<ScreenRow>),
+    /// 3 つ目は、PC のアプリでの置き場。分かっているペインだけ。
+    Panes(Vec<Row>, Vec<ScreenRow>, Vec<(Link, Place)>),
     /// 端末を見始めた。これまでの出力を、流し直す。
     Screen(Link, Size, Vec<Bytes>),
     Output(Link, Bytes),
@@ -317,6 +332,8 @@ pub struct State {
     vitals: Option<Json>,
     /// 答えを待っている、herdr の道具と、その頼みの番号。
     guests: Vec<(Link, Json)>,
+    /// PC のアプリが言った並び。アプリを閉じた後も、覚えておく。
+    layout: Vec<Place>,
 }
 
 /// スマホで数十画面分。これより古い行は、覚えない。
@@ -470,7 +487,21 @@ impl State {
 
     fn list(&self) -> Note {
         let screens = self.screens.iter().map(|screen| screen.row.clone());
-        Note::Panes(self.rows(), screens.collect())
+        let at = |name: &Word| self.layout.iter().find(|place| place.pane == *name);
+        let terms = self
+            .screens
+            .iter()
+            .filter_map(|screen| Some((screen.row.pane, at(&screen.id)?.clone())));
+        // 端末の中の `claude` は、その端末と同じ所に出す
+        let agents = self.panes.iter().filter_map(|pane| match &pane.nest {
+            Nest::In(name) | Nest::Resumable(name, _) => Some((pane.link, at(name)?.clone())),
+            Nest::Loose => None,
+        });
+        Note::Panes(
+            self.rows(),
+            screens.collect(),
+            terms.chain(agents).collect(),
+        )
     }
 
     fn screen(&self, link: Link) -> Option<&Screen> {
@@ -819,6 +850,20 @@ fn moved(state: State, event: Event) -> (State, Vec<Send>) {
                 (Passage::Held, _) | (_, None) => Vec::new(),
             };
             (state, sends)
+        }
+        Event::Laid { from, places } => {
+            let seat = state.phones.iter().find(|phone| phone.link == from);
+            match seat.map_or(Passage::Held, |phone| relay(phone.seat)) {
+                Passage::Through => {
+                    let next = State {
+                        layout: places,
+                        ..state
+                    };
+                    let sends = next.rows_to_all();
+                    (next, sends)
+                }
+                Passage::Held => (state, Vec::new()),
+            }
         }
         Event::Shut { phone, pane } => {
             let sends = match (keys(state.grant(phone)), state.screen(pane)) {

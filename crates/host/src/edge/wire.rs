@@ -6,6 +6,7 @@ use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 
 use crate::prim::{Bytes, CallId, Json, Link, Size, TurnNumber, Word};
+use crate::step::Place;
 use crate::step::{
     Ask, AskKind, Choice, Doing, Ended, Event, Grant, Message, News, Note, Order, Reach, Reply,
     Row, ScreenRow, Status, Tail, Typed, Whole,
@@ -297,6 +298,19 @@ pub fn from_phone(phone: Link, line: &str) -> Option<Event> {
             Typed::Stop(word(stop, "talk")?, turn),
         ));
     }
+    if let Some(layout) = value.get("layout").and_then(Value::as_array) {
+        let places = layout.iter().filter_map(|place| {
+            Some(Place {
+                pane: word(place, "pane")?,
+                space: Word::cut(place.get("space")?.as_str()?)?,
+                tab: Word::cut(place.get("tab")?.as_str()?)?,
+            })
+        });
+        return Some(Event::Laid {
+            from: phone,
+            places: places.collect(),
+        });
+    }
     if let Some(pane) = value.get("close").and_then(Value::as_u64) {
         return Some(Event::Shut {
             phone,
@@ -366,16 +380,21 @@ fn list(items: impl Iterator<Item = String>) -> String {
     format!("[{}]", items.collect::<Vec<_>>().join(","))
 }
 
-fn row(row: &Row) -> String {
+fn row(row: &Row, place: Option<&Place>) -> String {
+    // PC のアプリの並びが分かれば、その Space とタブ。なければ、種類とフォルダで分ける
+    let space = place.map_or("claude", |place| place.space.text());
+    let tab = place.map_or(row.folder.text(), |place| place.tab.text());
     let asks = list(row.asks.iter().map(|ask| ask.body.text().to_owned()));
     let inside = row.inside.as_ref().map(Word::text);
-    let head = json!({"inside": inside, "id": row.pane.number(), "space": "claude", "tab": row.folder.text(), "label": "Claude", "kind": "agent", "status": status_word(row.status)});
+    let head = json!({"inside": inside, "id": row.pane.number(), "space": space, "tab": tab, "label": "Claude", "kind": "agent", "status": status_word(row.status)});
     let head = head.to_string();
     format!("{},\"asks\":{asks}}}", head.trim_end_matches('}'))
 }
 
-fn screen_row(row: &ScreenRow) -> String {
-    json!({"id": row.pane.number(), "space": "shell", "tab": row.folder.text(), "label": row.name.text(), "kind": "term", "status": "idle", "asks": [], "size": size_json(row.size)}).to_string()
+fn screen_row(row: &ScreenRow, place: Option<&Place>) -> String {
+    let space = place.map_or("shell", |place| place.space.text());
+    let tab = place.map_or(row.folder.text(), |place| place.tab.text());
+    json!({"id": row.pane.number(), "space": space, "tab": tab, "label": row.name.text(), "kind": "term", "status": "idle", "asks": [], "size": size_json(row.size)}).to_string()
 }
 
 fn chat(pane: Link, message: &Message) -> String {
@@ -411,8 +430,14 @@ pub fn to_phone(note: &Note) -> String {
             // `tools`：herdr の道具の頼みを、PC のアプリへ回せる版
             json!({"hello": {"grant": grant_word(*grant), "form": 1, "tools": 1}}).to_string()
         }
-        Note::Panes(rows, screens) => {
-            let all = rows.iter().map(row).chain(screens.iter().map(screen_row));
+        Note::Panes(rows, screens, places) => {
+            let at = |pane: Link| {
+                let found = places.iter().find(|(each, _)| *each == pane);
+                found.map(|(_, place)| place)
+            };
+            let rows = rows.iter().map(|each| row(each, at(each.pane)));
+            let screens = screens.iter().map(|each| screen_row(each, at(each.pane)));
+            let all = rows.chain(screens);
             format!("{{\"panes\":{}}}", list(all))
         }
         Note::Screen(pane, size, past) => {

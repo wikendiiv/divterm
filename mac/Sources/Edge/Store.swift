@@ -38,6 +38,8 @@ import Observation
   private var keymap = Keymap.standard
   private var lead: KeyStroke?
   private var host: KeeperLink?
+  /// サーバーに、最後に言った並び。
+  private var told = ""
   private var count = 0
 
   /// 試す時は、別の置き場にできる。
@@ -86,6 +88,7 @@ import Observation
     }
     if let focus = desk.tab?.focus { focusSoon(focus) }
     watchStatus()
+    watchLayout()
     let shell = ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
     Task.detached {
       let said = Self.run(URL(fileURLWithPath: shell), ["-l", "-c", "printf %s \"$PATH\""])
@@ -275,6 +278,7 @@ import Observation
     let (next, effects) = reduce(desk, event)
     desk = next
     try? JSONEncoder().encode(next).write(to: Self.saved, options: .atomic)
+    tellLayout()
     for effect in effects {
       switch effect {
       case .spawn(let name): spawn(name, near: near)
@@ -486,6 +490,38 @@ import Observation
     host = made
     made.start()
     made.send(["desk": true])
+    told = ""
+    tellLayout()
+  }
+
+  /// サーバーに、並びを言う。iPhone が、同じ Space とタブで見られる。変わった時だけ送る。
+  func tellLayout() {
+    let places = desk.spaces.flatMap { space in
+      // 同じ名前のタブが混ざらないよう、タブの行と同じに、番号を付ける
+      space.tabs.enumerated().flatMap { at, tab in
+        tab.tree.leaves.map { pane in
+          [
+            "pane": pane.text, "space": "Space \(space.name.text)",
+            "tab": "\(at + 1) \(title(of: tab).text)",
+          ]
+        }
+      }
+    }
+    let now = places.map { "\($0["pane"] ?? "")/\($0["space"] ?? "")/\($0["tab"] ?? "")" }
+      .joined(separator: "\n")
+    guard now != told, let host else { return }
+    told = now
+    host.send(["layout": places])
+  }
+
+  /// タブの名前は、中で `cd` すると変わる。並びが同じでも、ときどき言い直す。
+  func watchLayout() {
+    Task { @MainActor in
+      while true {
+        try? await Task.sleep(for: .seconds(3))
+        tellLayout()
+      }
+    }
   }
 
   private nonisolated static func work(_ word: String?) -> Work {
