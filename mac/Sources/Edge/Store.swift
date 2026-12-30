@@ -86,6 +86,7 @@ import Observation
         handle(.ended(name))
       }
     }
+    adopt(Array(alive))
     if let focus = desk.tab?.focus { focusSoon(focus) }
     watchStatus()
     watchLayout()
@@ -281,7 +282,9 @@ import Observation
     tellLayout()
     for effect in effects {
       switch effect {
-      case .spawn(let name): spawn(name, near: near)
+      case .spawn(let name):
+        // もう動いている端末なら、始めずに、つなぐだけ
+        if adopting.remove(name) != nil { attach(name) } else { spawn(name, near: near) }
       case .close(let name): sessions[name]?.close()
       case .focus(let name): focusSoon(name)
       }
@@ -396,6 +399,18 @@ import Observation
   }
 
   /// iPhone が、新しい端末を頼んだ。見ていたペインの Space に、タブを足す。Space を頼まれたら、新しい Space に。
+  /// アプリの外で始まって、もう動いている端末（`divterm-next shell`、iPhone から開いたもの）。
+  private var adopting: Set<PaneName> = []
+
+  /// 並びにない、動いている端末を、新しいタブとして並べる。iPhone と同じものが見える。
+  func adopt(_ names: [String]) {
+    for name in names.sorted().compactMap(PaneName.init(text:))
+    where !desk.panes.contains(name) && sessions[name] == nil {
+      adopting.insert(name)
+      handle(.newTab(name))
+    }
+  }
+
   func openForPhone(isSpace: Bool, near: String?) {
     if let near = near.flatMap(PaneName.init(text:)), desk.panes.contains(near) {
       handle(.shownPane(near))
@@ -462,12 +477,15 @@ import Observation
         let open = (value["open"] as? [String: Any]).map {
           (isSpace: $0["reach"] as? String == "space", near: $0["near"] as? String)
         }
+        let terms = (value["panes"] as? [[String: Any]])?.filter { $0["kind"] as? String == "term" }
+          .compactMap { $0["name"] as? String }
         let ask = (value["ask"] as? [String: Any]).flatMap {
           try? JSONSerialization.data(withJSONObject: $0)
         }
         Task { @MainActor in
           guard let self else { return }
           self.board = heard(self.board)
+          if let terms { self.adopt(terms) }
           if let isOld {
             self.stale = Label(
               text: isOld ? "サーバーが古い版です。pkill -f 'divterm-next serve' で、新しい版に替わります" : "")
