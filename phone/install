@@ -11,13 +11,15 @@ if [ -z "$team" ]; then
   echo "開発者の印がありません。Xcode で DivTerm.xcodeproj を開き、Signing の Team を 1 度選んでください。" >&2
   exit 1
 fi
-device=$(xcrun devicectl list devices 2>/dev/null | awk '/iPhone/ && /(connected|available)/ {print $3; exit}')
+device=$(xcrun devicectl list devices 2>/dev/null | grep -E 'connected|available' | grep physical |
+  grep -oE '[0-9A-F]{8}-[0-9A-F]{16}' | head -1)
 if [ -z "$device" ]; then
   echo "iPhone が見つかりません。USB でつなぎ、ロックを外してください。" >&2
   exit 1
 fi
 xcodebuild -project DivTerm.xcodeproj -scheme DivTerm -configuration Release \
-  -destination generic/platform=iOS -derivedDataPath build -allowProvisioningUpdates \
+  -destination "id=$device" -derivedDataPath build \
+  -allowProvisioningUpdates -allowProvisioningDeviceRegistration \
   DEVELOPMENT_TEAM="$team" build | grep -E "error|BUILD" || true
 xcrun devicectl device install app --device "$device" build/Build/Products/Release-iphoneos/DivTerm.app
 echo "入れました。初めての時は、iPhone の 設定 › 一般 › VPN とデバイス管理 で、開発元を信頼します。"
