@@ -10,6 +10,9 @@ enum Action: Hashable, Sendable {
   case newSpace, nextSpace, previousSpace
   case spaceAt(Ordinal)
   case toggleSidebar, reloadConfig
+  case copy, paste, selectAll
+  case closeTab, toggleZoom
+  case increaseFontSize, decreaseFontSize, resetFontSize
   case newWorktree
   /// 決まった文字を、中のプログラムに送る。
   case sendText(Label)
@@ -42,28 +45,36 @@ enum Reading: Hashable, Sendable {
 
 /// `vn` のペインで、アプリが受けずに nvim へ渡すキー。設定の `vsmode-keys-file` のキー表 `vnvim`。
 struct VsmodeKeys: Hashable, Sendable {
+  /// いつも渡すキー。
   let keys: Set<KeyStroke>
+  /// 文字を選んでいない時だけ渡すキー（選んでいれば、アプリがコピーする）。
+  let unlessSelected: Set<KeyStroke>
 
-  static let none = VsmodeKeys(keys: [])
+  static let none = VsmodeKeys(keys: [], unlessSelected: [])
+
+  var all: Set<KeyStroke> { keys.union(unlessSelected) }
 
   /// Ghostty の書き方のファイルから読む。キー表 `vnvim` のほかの行は使わない。
   static func reading(_ values: [Label]) -> VsmodeKeys {
     let table = "vnvim/"
     let flags = ["unconsumed:", "performable:", "global:", "all:"]
-    let keys = values.reduce(Set<KeyStroke>()) { found, value in
+    let performable = "performable:"
+    let keys = values.reduce([Label: KeyStroke]()) { found, value in
       guard value.text.hasPrefix(table) else { return found }
       let binding = value.text.dropFirst(table.count)
       // `vnvim/` だけの行は、キー表を空にして始める印
-      guard !binding.isEmpty else { return [] }
+      guard !binding.isEmpty else { return [:] }
       let bare = flags.reduce(Label(text: "\(binding)")) { name, flag in
         name.text.hasPrefix(flag) ? Label(text: "\(name.text.dropFirst(flag.count))") : name
       }
       guard let cut = bare.text.firstIndex(of: "="),
         let stroke = KeyStroke(text: "\(bare.text[..<cut])")
       else { return found }
-      return found.union([stroke])
+      return found.merging([Label(text: "\(binding)"): stroke]) { $1 }
     }
-    return VsmodeKeys(keys: keys)
+    let held = keys.filter { $0.key.text.contains(performable) }
+    let plain = keys.filter { !$0.key.text.contains(performable) }
+    return VsmodeKeys(keys: Set(plain.values), unlessSelected: Set(held.values))
   }
 }
 
@@ -72,6 +83,8 @@ enum Mode: Hashable, Sendable {
   case plain
   /// `vn`（印 `vsmode=on`）。
   case vsmode
+  /// `vn` で、端末の側で文字を選んでいる。
+  case vsmodeSelecting
 }
 
 struct Keymap: Hashable, Sendable {
@@ -128,7 +141,14 @@ private func named(_ name: Label) -> Action? {
     (Label(text: "new_space"), .newSpace), (Label(text: "next_space"), .nextSpace),
     (Label(text: "previous_space"), .previousSpace),
     (Label(text: "toggle_sidebar"), .toggleSidebar),
-    (Label(text: "reload_config"), .reloadConfig), (Label(text: "new_worktree"), .newWorktree),
+    (Label(text: "reload_config"), .reloadConfig), (Label(text: "copy"), .copy),
+    (Label(text: "copy_to_clipboard"), .copy), (Label(text: "paste"), .paste),
+    (Label(text: "paste_from_clipboard"), .paste), (Label(text: "select_all"), .selectAll),
+    (Label(text: "close_tab"), .closeTab), (Label(text: "toggle_zoom"), .toggleZoom),
+    (Label(text: "toggle_split_zoom"), .toggleZoom),
+    (Label(text: "increase_font_size"), .increaseFontSize),
+    (Label(text: "decrease_font_size"), .decreaseFontSize),
+    (Label(text: "reset_font_size"), .resetFontSize), (Label(text: "new_worktree"), .newWorktree),
   ]
   if let found = plain.first(where: { $0.0 == name }) { return found.1 }
   let parts = name.text.split(separator: ":", maxSplits: 1).map { Label(text: "\($0)") }
@@ -194,6 +214,12 @@ extension Keymap {
         (Label(text: "super+shift+["), .previousTab), (Label(text: "ctrl+shift+tab"), .previousTab),
         (Label(text: "ctrl+b>shift+n"), .newSpace), (Label(text: "super+alt+o"), .newSpace),
         (Label(text: "super+alt+["), .previousSpace), (Label(text: "super+alt+]"), .nextSpace),
+        (Label(text: "super+c"), .copy), (Label(text: "super+v"), .paste),
+        (Label(text: "super+a"), .selectAll), (Label(text: "ctrl+b>shift+x"), .closeTab),
+        (Label(text: "super+alt+w"), .closeTab), (Label(text: "ctrl+b>z"), .toggleZoom),
+        (Label(text: "super+shift+z"), .toggleZoom), (Label(text: "super+="), .increaseFontSize),
+        (Label(text: "super++"), .increaseFontSize), (Label(text: "super+-"), .decreaseFontSize),
+        (Label(text: "super+0"), .resetFontSize),
         (Label(text: "ctrl+b>shift+g"), .newWorktree), (Label(text: "ctrl+b>b"), .toggleSidebar),
         (Label(text: "super+alt+b"), .toggleSidebar),
         (Label(text: "super+shift+,"), .reloadConfig),
@@ -238,7 +264,13 @@ extension Keymap {
 
   /// 押したキーの行き先を決める。`strokes` は、同じ 1 回の押し方の、読み方の候補。
   func resolve(_ strokes: [KeyStroke], in mode: Mode, after lead: KeyStroke?) -> Resolution {
-    let isForVim = mode == .vsmode && strokes.contains(where: vsmode.keys.contains)
+    let passed: Set<KeyStroke> =
+      switch mode {
+      case .plain: []
+      case .vsmode: vsmode.all
+      case .vsmodeSelecting: vsmode.keys
+      }
+    let isForVim = strokes.contains(where: passed.contains)
     guard let lead else {
       // 優先の順は、vnvim、アプリの割り当て、プログラム
       if isForVim { return .pass }

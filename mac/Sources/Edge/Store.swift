@@ -28,6 +28,9 @@ import Observation
   private(set) var notices = 0
   /// ログインシェルの PATH。Finder から開いたアプリの PATH には、`gh` や `jq` の置き場がない。
   private(set) var loginPath: String?
+  /// 打つ先のペインだけを、タブいっぱいに見せる。
+  private(set) var isZoomed = false
+  private var fontSize: CGFloat = 13
   /// 作業ツリーを置く所（設定の `worktree-directory`）。
   private(set) var worktrees: Label?
   private var keymap = Keymap.standard
@@ -130,7 +133,7 @@ import Observation
     private func pressAll(_ script: String) async {
       let codes: [String: UInt16] = [
         "a": 0, "s": 1, "d": 2, "f": 3, "b": 11, "v": 9, "t": 17, "w": 13, "l": 37, "x": 7, "i": 34,
-        "g": 5,
+        "g": 5, "z": 6, "=": 24, "-": 27, "0": 29,
       ]
       let flags: [(Mods, NSEvent.ModifierFlags)] = [
         (.control, .control), (.option, .option), (.shift, .shift), (.command, .command),
@@ -269,13 +272,15 @@ import Observation
     let strokes = Self.strokes(event)
     let focus = desk.tab?.focus
     let isVim = focus.flatMap { marks.panes[$0]?[Label(text: "vsmode")] } == Label(text: "on")
-    let resolution = keymap.resolve(strokes, in: isVim ? .vsmode : .plain, after: lead)
+    let isSelecting = focus.flatMap { sessions[$0]?.view.selectionActive } ?? false
+    let mode: Mode = isVim ? (isSelecting ? .vsmodeSelecting : .vsmode) : .plain
+    let resolution = keymap.resolve(strokes, in: mode, after: lead)
     lead = nil
     switch resolution {
     case .pass:
       // Cmd のキーは、端末がそのままでは送らない。`vn` には、読める形にして送る
       let isCommand = strokes.first?.mods.contains(.command) == true
-      let isListed = strokes.contains(where: keymap.vsmode.keys.contains)
+      let isListed = strokes.contains(where: keymap.vsmode.all.contains)
       guard isVim, isCommand || isListed, let text = strokes.first.flatMap(encoded), let focus
       else {
         return false
@@ -289,6 +294,15 @@ import Observation
     case .action(let action):
       perform(action)
       return true
+    }
+  }
+
+  private var focused: Session? { (desk.tab?.focus).flatMap { sessions[$0] } }
+
+  private func resize(font size: CGFloat) {
+    fontSize = size
+    for session in sessions.values {
+      session.view.font = NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
     }
   }
 
@@ -323,6 +337,15 @@ import Observation
     case .spaceAt(let at): handle(.spaceAt(at))
     case .toggleSidebar: showsSidebar.toggle()
     case .reloadConfig: readConfig()
+    case .copy:
+      if let view = focused?.view, view.selectionActive { view.copy(self) }
+    case .paste: focused?.view.paste(self)
+    case .selectAll: focused?.view.selectAll(self)
+    case .closeTab: handle(.closeTab)
+    case .toggleZoom: isZoomed.toggle()
+    case .increaseFontSize: resize(font: min(fontSize + 1, 40))
+    case .decreaseFontSize: resize(font: max(fontSize - 1, 6))
+    case .resetFontSize: resize(font: 13)
     case .newWorktree: newWorktree()
     case .sendText(let text):
       if let focus = desk.tab?.focus { sessions[focus]?.type(text.text) }
@@ -448,6 +471,7 @@ import Observation
   private func attach(_ name: PaneName) {
     let session = Session(name: name, socket: Self.socket(name))
     session.onEnd = { [weak self] in self?.ended(name) }
+    session.view.font = NSFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
     session.onLink = { [weak self] link in self?.openLink(link, from: name) }
     sessions[name] = session
   }

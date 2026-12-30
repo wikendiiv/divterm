@@ -181,6 +181,8 @@ enum DeskEvent: Sendable {
   case split(Axis, PaneName)
   /// 打つ先のペインを閉じる。
   case close
+  /// 前に出ているタブの、全部のペインを閉じる。
+  case closeTab
   /// 中のプログラムが終わった。
   case ended(PaneName)
   case focused(PaneName)
@@ -309,6 +311,8 @@ func reduce(_ desk: Desk, _ event: DeskEvent) -> (Desk, [DeskEffect]) {
     return (desk.replacing(grown), [.spawn(name), .focus(name)])
   case .close:
     return (desk, space.tab.map { [.close($0.focus)] } ?? [])
+  case .closeTab:
+    return (desk, (space.tab?.tree.leaves ?? []).map(DeskEffect.close))
   case .ended(let name):
     let next = desk.with(spaces: desk.spaces.map { $0.removing(name) })
     return (next, next.focusing)

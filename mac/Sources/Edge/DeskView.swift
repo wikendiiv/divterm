@@ -163,7 +163,8 @@ struct DeskView: View {
         if let space = desk.space {
           TabBarView(store: store, space: space)
           if let tab = space.tab {
-            TreeView(store: store, tree: tab.tree, focus: tab.focus).background(Ink.face)
+            let shown = store.isZoomed ? Tree.leaf(tab.focus) : tab.tree
+            TreeView(store: store, tree: shown, focus: tab.focus).background(Ink.face)
           } else {
             VStack(spacing: 6) {
               Text("ペインがありません").font(.bold13)
