@@ -1,15 +1,37 @@
 //! 行の JSON と、型の付いた出来事の間を訳す。
 #![allow(clippy::disallowed_types)]
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 
-use crate::prim::{CallId, Json, Link, TurnNumber, Word};
+use crate::prim::{Bytes, CallId, Json, Link, Size, TurnNumber, Word};
 use crate::step::{
-    Ask, AskKind, Choice, Doing, Ended, Event, Grant, Message, News, Note, Order, Row, Status,
-    Tail, Typed, Whole,
+    Ask, AskKind, Choice, Doing, Ended, Event, Grant, Message, News, Note, Order, Row, ScreenRow,
+    Status, Tail, Typed, Whole,
 };
 
 const ASKING: [&str; 2] = ["permission prompt", "input needed"];
+
+/// base64 の字を、バイト列に。
+pub fn bytes_of(value: &Value) -> Option<Bytes> {
+    Bytes::new(STANDARD.decode(value.as_str()?).ok()?)
+}
+
+pub fn packed(raw: &[u8]) -> String {
+    STANDARD.encode(raw)
+}
+
+/// `[桁, 行]`。
+pub fn size_of(value: &Value) -> Option<Size> {
+    let cols = u16::try_from(value.get(0)?.as_u64()?).ok()?;
+    let rows = u16::try_from(value.get(1)?.as_u64()?).ok()?;
+    Size::new(cols, rows)
+}
+
+pub fn size_json(size: Size) -> Value {
+    json!([size.cols(), size.rows()])
+}
 
 fn word(value: &Value, key: &str) -> Option<Word> {
     Word::new(value.get(key)?.as_str()?)
@@ -109,6 +131,24 @@ pub fn from_plugin(link: Link, line: &str) -> Option<Event> {
             Word::cut(name).or_else(|| Word::new("claude"))?,
         ));
     }
+    if let Some(screen) = value.get("screen") {
+        let named = |key: &str| {
+            let given = screen.get(key).and_then(Value::as_str).unwrap_or("shell");
+            Word::cut(given).or_else(|| Word::new("shell"))
+        };
+        return Some(Event::ScreenJoined {
+            pane: link,
+            name: named("name")?,
+            folder: named("folder")?,
+            size: size_of(screen.get("size")?)?,
+        });
+    }
+    if let Some(out) = value.get("out") {
+        return Some(Event::Printed(link, bytes_of(out)?));
+    }
+    if let Some(size) = value.get("size") {
+        return Some(Event::Resized(link, size_of(size)?));
+    }
     let args = value.get("args")?;
     match value.get("op")?.as_str()? {
         "agent.tell" => Some(Event::Told(link, news(args)?)),
@@ -145,6 +185,10 @@ pub fn to_plugin(order: &Order) -> String {
         }
         Order::Answer(answer) => format!("{{\"answer\":{}}}", answer.text()),
     }
+}
+
+pub fn to_screen(bytes: &Bytes) -> String {
+    json!({"in": packed(bytes.raw())}).to_string()
 }
 
 /// iPhone の最初の 1 行から、合言葉を取り出す。
@@ -188,6 +232,13 @@ pub fn from_phone(phone: Link, line: &str) -> Option<Event> {
             pane_of(stop)?,
             Typed::Stop(word(stop, "talk")?, turn),
         ));
+    }
+    if let Some(key) = value.get("key") {
+        return Some(Event::Keyed {
+            phone,
+            pane: pane_of(key)?,
+            bytes: bytes_of(key.get("data")?)?,
+        });
     }
     let answer = value.get("answer")?;
     let body = answer.get("answer")?;
@@ -244,6 +295,10 @@ fn row(row: &Row) -> String {
     format!("{},\"asks\":{asks}}}", head.trim_end_matches('}'))
 }
 
+fn screen_row(row: &ScreenRow) -> String {
+    json!({"id": row.pane.number(), "space": "shell", "tab": row.folder.text(), "label": row.name.text(), "kind": "term", "status": "idle", "asks": [], "size": size_json(row.size)}).to_string()
+}
+
 fn chat(pane: Link, message: &Message) -> String {
     let items = list(message.items.iter().map(|item| item.text().to_owned()));
     let tail = message.tail.as_ref().map_or("null".to_owned(), |tail| {
@@ -266,7 +321,23 @@ pub fn to_phone(note: &Note) -> String {
         Note::Hello(grant) => {
             json!({"hello": {"grant": grant_word(*grant), "form": 1}}).to_string()
         }
-        Note::Panes(rows) => format!("{{\"panes\":{}}}", list(rows.iter().map(row))),
+        Note::Panes(rows, screens) => {
+            let all = rows.iter().map(row).chain(screens.iter().map(screen_row));
+            format!("{{\"panes\":{}}}", list(all))
+        }
+        Note::Screen(pane, size, past) => {
+            let all: Vec<u8> = past
+                .iter()
+                .flat_map(|bytes| bytes.raw().iter().copied())
+                .collect();
+            json!({"screen": {"pane": pane.number(), "size": size_json(*size), "data": packed(&all)}}).to_string()
+        }
+        Note::Output(pane, bytes) => {
+            json!({"out": {"pane": pane.number(), "data": packed(bytes.raw())}}).to_string()
+        }
+        Note::Sized(pane, size) => {
+            json!({"size": {"pane": pane.number(), "size": size_json(*size)}}).to_string()
+        }
         Note::Chat(pane, message) => chat(*pane, message),
         Note::Usage(usage) => format!("{{\"usage\":{}}}", usage.text()),
         Note::Vitals(vitals) => format!("{{\"host\":{}}}", vitals.text()),

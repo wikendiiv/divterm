@@ -54,6 +54,9 @@ final class Net: @unchecked Sendable {
     pending = Data()
     made.stateUpdateHandler = { [weak self] state in
       guard let self, self.connection === made else { return }
+      #if DEBUG
+        print("net: \(state)")
+      #endif
       switch state {
       case .ready:
         self.wait = 1.0

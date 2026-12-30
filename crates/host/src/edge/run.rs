@@ -12,7 +12,7 @@ use std::sync::mpsc::{Sender, channel};
 use std::thread;
 use std::time::Duration;
 
-use super::{pair, place, vitals, wire};
+use super::{keep, pair, place, view, vitals, wire};
 use crate::prim::Link;
 use crate::step::{Event, Grant, Send, State, step};
 
@@ -149,6 +149,7 @@ fn deliver(wires: &mut HashMap<Link, (Role, Wire)>, sends: Vec<Send>) {
         let (link, line) = match send {
             Send::Plugin(link, order) => (link, wire::to_plugin(&order)),
             Send::Phone(link, note) => (link, wire::to_phone(&note)),
+            Send::Screen(link, bytes) => (link, wire::to_screen(&bytes)),
         };
         if let Some((_, wire)) = wires.get_mut(&link) {
             // 読む側が、切れたことに気づいて片付ける
@@ -184,28 +185,33 @@ fn serve() -> io::Result<()> {
     let mut wires: HashMap<Link, (Role, Wire)> = HashMap::new();
     let mut state = State::default();
     for came in comes {
-        let event = match came {
+        let events: Vec<Event> = match came {
             Came::Opened(link, role, wire) => {
                 wires.insert(link, (role, wire));
-                None
+                Vec::new()
             }
-            Came::Line(link, line) => wires.get_mut(&link).and_then(|(role, wire)| {
-                let (now, event) = events(*role, link, line.trim_end());
-                // 合言葉の合わない相手とは、話さない
-                if now == Role::Stranger {
-                    wire.close();
-                }
-                *role = now;
-                event
-            }),
-            Came::Closed(link) => wires.remove(&link).and_then(|(role, _)| match role {
-                Role::Plugin => Some(Event::PluginLeft(link)),
-                Role::Phone => Some(Event::PhoneLeft(link)),
-                Role::Stranger => None,
-            }),
-            Came::Felt(felt) => Some(Event::Felt(felt)),
+            Came::Line(link, line) => wires
+                .get_mut(&link)
+                .into_iter()
+                .filter_map(|(role, wire)| {
+                    let (now, event) = events(*role, link, line.trim_end());
+                    // 合言葉の合わない相手とは、話さない
+                    if now == Role::Stranger {
+                        wire.close();
+                    }
+                    *role = now;
+                    event
+                })
+                .collect(),
+            // こちら側の口は、プラグインも端末の預かり役も使う
+            Came::Closed(link) => match wires.remove(&link).map(|(role, _)| role) {
+                Some(Role::Plugin) => vec![Event::PluginLeft(link), Event::ScreenLeft(link)],
+                Some(Role::Phone) => vec![Event::PhoneLeft(link)],
+                Some(Role::Stranger) | None => Vec::new(),
+            },
+            Came::Felt(felt) => vec![Event::Felt(felt)],
         };
-        if let Some(event) = event {
+        for event in events {
             let (next, sends) = step(state, event);
             state = next;
             deliver(&mut wires, sends);
@@ -215,7 +221,7 @@ fn serve() -> io::Result<()> {
 }
 
 /// サーバーが動いていなければ、端末を閉じても残る形で始める。
-fn ensure_host() -> io::Result<()> {
+pub fn ensure_host() -> io::Result<()> {
     let socket = place::socket()?;
     if UnixStream::connect(&socket).is_ok() {
         return Ok(());
@@ -280,6 +286,9 @@ fn pour(from: &mut impl Read, to: &mut impl Write) -> io::Result<()> {
 
 const HELP: &str = "使い方：
   divterm-next claude [claude の引数…]   iPhone から見える claude を始める
+  divterm-next shell [命令…]              iPhone から見える端末を始める（閉じても中は続く）
+  divterm-next list                      続いている端末を並べる
+  divterm-next attach <名前>             続いている端末につなぐ
   divterm-next pair [--can-allow|--read-only]   iPhone をつなぐ QR を出す
   divterm-next serve                     サーバーを前で動かす";
 
@@ -292,6 +301,10 @@ pub fn start() -> ExitCode {
         ("serve", None) => serve(),
         ("claude", _) => claude(rest),
         ("plugin", None) => plugin(),
+        ("shell", _) => view::shell(rest),
+        ("list", None) => view::list(),
+        ("attach", Some(name)) => view::attach(name),
+        ("keep", Some(_)) => keep::keep(rest),
         ("pair", None) => ensure_host().and_then(|()| pair::show(Grant::Type)),
         ("pair", Some("--can-allow")) => ensure_host().and_then(|()| pair::show(Grant::Allow)),
         ("pair", Some("--read-only")) => ensure_host().and_then(|()| pair::show(Grant::Read)),

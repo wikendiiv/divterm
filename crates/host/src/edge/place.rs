@@ -43,6 +43,11 @@ pub fn socket() -> io::Result<PathBuf> {
     Ok(state()?.join("host.sock"))
 }
 
+/// 端末の預かり役が待つ口を置く所。
+pub fn panes() -> io::Result<PathBuf> {
+    made(state()?.join("panes"))
+}
+
 /// iPhone がつなぐ先。サーバーが書く。
 pub fn address() -> io::Result<PathBuf> {
     Ok(state()?.join("address"))

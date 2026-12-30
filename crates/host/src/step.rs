@@ -1,7 +1,7 @@
 //! サーバーの遷移。プラグインと iPhone から来たことを受けて、次の状態と、送るものを返す。
 //! 決まりは `Proofs/Host.lean` で証明する。
 
-use crate::prim::{CallId, Json, Link, TurnNumber, Word};
+use crate::prim::{Bytes, CallId, Json, Link, Size, TurnNumber, Word};
 
 /// その iPhone に許したこと。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -107,6 +107,22 @@ pub enum Typed {
 pub enum Event {
     PluginJoined(Link, Word),
     PluginLeft(Link),
+    /// 端末の預かり役と、つながった。
+    ScreenJoined {
+        pane: Link,
+        name: Word,
+        folder: Word,
+        size: Size,
+    },
+    ScreenLeft(Link),
+    Printed(Link, Bytes),
+    Resized(Link, Size),
+    /// iPhone が、端末に打った。
+    Keyed {
+        phone: Link,
+        pane: Link,
+        bytes: Bytes,
+    },
     Told(Link, News),
     Chatted(Link, Message),
     Asked(Link, Option<CallId>, Vec<Ask>),
@@ -152,10 +168,23 @@ pub struct Row {
     pub asks: Vec<Ask>,
 }
 
+/// 一覧に出す端末。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScreenRow {
+    pub pane: Link,
+    pub name: Word,
+    pub folder: Word,
+    pub size: Size,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Note {
     Hello(Grant),
-    Panes(Vec<Row>),
+    Panes(Vec<Row>, Vec<ScreenRow>),
+    /// 端末を見始めた。これまでの出力を、流し直す。
+    Screen(Link, Size, Vec<Bytes>),
+    Output(Link, Bytes),
+    Sized(Link, Size),
     Chat(Link, Message),
     Usage(Json),
     Vitals(Json),
@@ -165,6 +194,8 @@ pub enum Note {
 pub enum Send {
     Plugin(Link, Order),
     Phone(Link, Note),
+    /// 端末に打つ。
+    Screen(Link, Bytes),
 }
 
 #[derive(Clone, Debug)]
@@ -185,9 +216,16 @@ struct Phone {
     watching: Option<Link>,
 }
 
+#[derive(Clone, Debug)]
+struct Screen {
+    row: ScreenRow,
+    past: Vec<Bytes>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct State {
     panes: Vec<Pane>,
+    screens: Vec<Screen>,
     phones: Vec<Phone>,
     usage: Option<Json>,
     vitals: Option<Json>,
@@ -302,7 +340,38 @@ impl State {
     }
 
     fn rows_to_all(&self) -> Vec<Send> {
-        self.to_all(&Note::Panes(self.rows()))
+        self.to_all(&self.list())
+    }
+
+    fn list(&self) -> Note {
+        let screens = self.screens.iter().map(|screen| screen.row.clone());
+        Note::Panes(self.rows(), screens.collect())
+    }
+
+    fn screen(&self, link: Link) -> Option<&Screen> {
+        self.screens.iter().find(|screen| screen.row.pane == link)
+    }
+
+    fn watchers(&self, pane: Link, note: &Note) -> Vec<Send> {
+        let watching = self
+            .phones
+            .iter()
+            .filter(|phone| phone.watching == Some(pane));
+        watching
+            .map(|phone| Send::Phone(phone.link, note.clone()))
+            .collect()
+    }
+
+    fn redraw(self, link: Link, turn: impl Fn(Screen) -> Screen) -> State {
+        let redrawn = |screen: Screen| {
+            if screen.row.pane == link {
+                turn(screen)
+            } else {
+                screen
+            }
+        };
+        let screens = self.screens.into_iter().map(redrawn).collect();
+        State { screens, ..self }
     }
 
     fn pane(&self, link: Link) -> Option<&Pane> {
@@ -339,7 +408,18 @@ pub fn gate(grant: Grant, kind: AskKind, choice: Choice) -> Passage {
     }
 }
 
-/// 証明：Host.allows_only_granted、Host.reader_sends_nothing
+/// 端末に打ってよいか。見るだけの iPhone は、打てない。
+///
+/// 証明：Host.reader_keys_nothing
+#[must_use]
+pub fn keys(grant: Grant) -> Passage {
+    match grant {
+        Grant::Type | Grant::Allow => Passage::Through,
+        Grant::Read => Passage::Held,
+    }
+}
+
+/// 証明：Host.allows_only_granted、Host.reader_sends_nothing、Host.reader_keys_nothing
 #[must_use]
 pub fn step(state: State, event: Event) -> (State, Vec<Send>) {
     match event {
@@ -410,6 +490,64 @@ pub fn step(state: State, event: Event) -> (State, Vec<Send>) {
             let sends = heard.into_iter().chain(next.rows_to_all()).collect();
             (next, sends)
         }
+        Event::ScreenJoined {
+            pane,
+            name,
+            folder,
+            size,
+        } => {
+            let row = ScreenRow {
+                pane,
+                name,
+                folder,
+                size,
+            };
+            let joined = Screen {
+                row,
+                past: Vec::new(),
+            };
+            let others = state.screens.into_iter().filter(|old| old.row.pane != pane);
+            let screens = others.chain([joined]).collect();
+            let next = State { screens, ..state };
+            let sends = next.rows_to_all();
+            (next, sends)
+        }
+        Event::ScreenLeft(pane) => {
+            let screens = state.screens.into_iter().filter(|old| old.row.pane != pane);
+            let next = State {
+                screens: screens.collect(),
+                ..state
+            };
+            let sends = next.rows_to_all();
+            (next, sends)
+        }
+        Event::Printed(pane, bytes) => {
+            let sends = state.watchers(pane, &Note::Output(pane, bytes.clone()));
+            let next = state.redraw(pane, |screen| {
+                let past = screen.past.into_iter().chain([bytes.clone()]).collect();
+                Screen {
+                    past: Bytes::keep_last(past),
+                    ..screen
+                }
+            });
+            (next, sends)
+        }
+        Event::Resized(pane, size) => {
+            let next = state.redraw(pane, |screen| Screen {
+                row: ScreenRow { size, ..screen.row },
+                ..screen
+            });
+            let sized = next.watchers(pane, &Note::Sized(pane, size));
+            let sends = sized.into_iter().chain(next.rows_to_all()).collect();
+            (next, sends)
+        }
+        Event::Keyed { phone, pane, bytes } => {
+            let sends = match (keys(state.grant(phone)), state.screen(pane)) {
+                (Passage::Through, Some(_)) => vec![Send::Screen(pane, bytes)],
+                (Passage::Held, _) | (_, None) => Vec::new(),
+            };
+            (state, sends)
+        }
         Event::Measured(usage) => {
             let sends = state.to_all(&Note::Usage(usage.clone()));
             (
@@ -446,9 +584,7 @@ pub fn step(state: State, event: Event) -> (State, Vec<Send>) {
             let usage = next.usage.clone().map(Note::Usage);
             let vitals = next.vitals.clone().map(Note::Vitals);
             let known = usage.into_iter().chain(vitals);
-            let notes = [Note::Hello(grant), Note::Panes(next.rows())]
-                .into_iter()
-                .chain(known);
+            let notes = [Note::Hello(grant), next.list()].into_iter().chain(known);
             let sends = notes.map(|note| Send::Phone(link, note)).collect();
             (next, sends)
         }
@@ -473,10 +609,12 @@ pub fn step(state: State, event: Event) -> (State, Vec<Send>) {
             };
             let phones = state.phones.into_iter().map(watch).collect();
             let next = State { phones, ..state };
-            let whole = next
-                .pane(pane)
-                .map(|found| Send::Phone(phone, Note::Chat(pane, found.whole())));
-            let sends = whole.into_iter().collect();
+            let whole = next.pane(pane).map(|found| Note::Chat(pane, found.whole()));
+            let drawn = next
+                .screen(pane)
+                .map(|found| Note::Screen(pane, found.row.size, found.past.clone()));
+            let notes = whole.into_iter().chain(drawn);
+            let sends = notes.map(|note| Send::Phone(phone, note)).collect();
             (next, sends)
         }
         Event::Typed { phone, pane, typed } => {

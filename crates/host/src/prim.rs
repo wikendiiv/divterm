@@ -19,6 +19,17 @@ pub struct CallId(NonZeroU64);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Word(String);
 
+/// 端末を流れるバイト列。空ではない。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Bytes(Vec<u8>);
+
+/// 端末の大きさ。桁も行も 1〜1000。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Size {
+    cols: u16,
+    rows: u16,
+}
+
 /// 中を読まずに運ぶ JSON。1 行に収まっている。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Json(String);
@@ -89,6 +100,54 @@ impl Word {
     #[must_use]
     pub fn quoted(&self) -> Json {
         Json::of(&serde_json::Value::String(self.0.clone()))
+    }
+}
+
+impl Bytes {
+    #[must_use]
+    pub fn new(raw: Vec<u8>) -> Option<Bytes> {
+        (!raw.is_empty()).then_some(Bytes(raw))
+    }
+
+    #[must_use]
+    pub fn raw(&self) -> &[u8] {
+        &self.0
+    }
+
+    /// 終わりの 256 KiB ほどを残す。切るのは、かたまりの境目。
+    #[must_use]
+    pub fn keep_last(chunks: Vec<Bytes>) -> Vec<Bytes> {
+        const MOST: usize = 256 * 1024;
+        let total: usize = chunks.iter().map(|chunk| chunk.0.len()).sum();
+        let mut over = total.saturating_sub(MOST);
+        chunks
+            .into_iter()
+            .skip_while(|chunk| {
+                let drop = over > 0;
+                over = over.saturating_sub(chunk.0.len());
+                drop
+            })
+            .collect()
+    }
+}
+
+impl Size {
+    const MOST: u16 = 1000;
+
+    #[must_use]
+    pub fn new(cols: u16, rows: u16) -> Option<Size> {
+        let is_fine = |count: u16| (1..=Size::MOST).contains(&count);
+        (is_fine(cols) && is_fine(rows)).then_some(Size { cols, rows })
+    }
+
+    #[must_use]
+    pub fn cols(self) -> u16 {
+        self.cols
+    }
+
+    #[must_use]
+    pub fn rows(self) -> u16 {
+        self.rows
     }
 }
 

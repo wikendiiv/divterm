@@ -1,0 +1,159 @@
+//! PC の端末から、預かり役の端末を見て、打つ。
+#![allow(clippy::disallowed_types, unsafe_code)]
+
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::os::unix::net::UnixStream;
+use std::os::unix::process::CommandExt;
+use std::process::{Command, Stdio};
+use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use serde_json::{Value, json};
+
+use super::{place, run, wire};
+use crate::prim::Size;
+
+const START_WAIT: Duration = Duration::from_millis(50);
+const START_TRIES: u32 = 60;
+const SIZE_WATCH: Duration = Duration::from_millis(250);
+
+fn size() -> Option<Size> {
+    // SAFETY: 数だけの構造体で、0 で埋めてよい。
+    let mut window: libc::winsize = unsafe { std::mem::zeroed() };
+    // SAFETY: window は書き込める大きさ。
+    let done = unsafe { libc::ioctl(libc::STDOUT_FILENO, libc::TIOCGWINSZ, &raw mut window) };
+    (done == 0)
+        .then(|| Size::new(window.ws_col, window.ws_row))
+        .flatten()
+}
+
+/// 押した鍵が、そのまま届くようにする。返すのは、元の設定。
+fn raw() -> Option<libc::termios> {
+    // SAFETY: 数だけの構造体で、0 で埋めてよい。
+    let mut old: libc::termios = unsafe { std::mem::zeroed() };
+    // SAFETY: old は書き込める大きさ。
+    if unsafe { libc::tcgetattr(libc::STDIN_FILENO, &raw mut old) } != 0 {
+        return None;
+    }
+    let mut new = old;
+    // SAFETY: new は正しい termios。
+    unsafe {
+        libc::cfmakeraw(&raw mut new);
+        libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, &raw const new);
+    }
+    Some(old)
+}
+
+fn restore(old: Option<libc::termios>) {
+    if let Some(old) = old {
+        // SAFETY: old は tcgetattr がくれた設定。
+        unsafe { libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, &raw const old) };
+    }
+}
+
+fn send(mut stream: &UnixStream, value: &Value) -> io::Result<()> {
+    stream.write_all(format!("{value}\n").as_bytes())
+}
+
+pub fn attach(name: &str) -> io::Result<()> {
+    let stream = UnixStream::connect(place::panes()?.join(format!("{name}.sock")))
+        .map_err(|_| io::Error::other(format!("端末 {name} は、動いていません")))?;
+    let old = raw();
+    let typing = stream.try_clone()?;
+    thread::spawn(move || {
+        let mut bytes = [0u8; 4 << 10];
+        let mut stdin = io::stdin().lock();
+        while let Ok(count) = stdin.read(&mut bytes) {
+            let Some(read) = bytes.get(..count).filter(|read| !read.is_empty()) else {
+                break;
+            };
+            if send(&typing, &json!({"in": wire::packed(read)})).is_err() {
+                break;
+            }
+        }
+    });
+    let sizing = stream.try_clone()?;
+    thread::spawn(move || {
+        let mut told = None;
+        loop {
+            let now = size();
+            if now != told {
+                told = now;
+                let sent = now.map(|now| send(&sizing, &json!({"size": wire::size_json(now)})));
+                if sent.is_some_and(|sent| sent.is_err()) {
+                    break;
+                }
+            }
+            thread::sleep(SIZE_WATCH);
+        }
+    });
+    let mut stdout = io::stdout().lock();
+    for line in BufReader::new(&stream).lines().map_while(Result::ok) {
+        let value: Option<Value> = serde_json::from_str(&line).ok();
+        if let Some(bytes) = value
+            .as_ref()
+            .and_then(|value| value.get("out"))
+            .and_then(wire::bytes_of)
+        {
+            stdout.write_all(bytes.raw())?;
+            stdout.flush()?;
+        }
+    }
+    restore(old);
+    println!("\r\n[端末 {name} は終わりました]");
+    Ok(())
+}
+
+pub fn list() -> io::Result<()> {
+    let names = std::fs::read_dir(place::panes()?)?
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            let name = path.file_stem()?.to_str()?.to_owned();
+            UnixStream::connect(&path).is_ok().then_some(name)
+        });
+    for name in names {
+        println!("{name}");
+    }
+    Ok(())
+}
+
+/// 預かり役を、この端末から切り離して起こし、そこにつなぐ。
+pub fn shell(order: &[String]) -> io::Result<()> {
+    run::ensure_host()?;
+    // 大きさの分からない端末では、80 桁 24 行にする
+    let size = size()
+        .or_else(|| Size::new(80, 24))
+        .ok_or_else(|| io::Error::other("端末の大きさが分かりません"))?;
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
+    let name = format!("{:x}-{:x}", now, std::process::id());
+    let mut keeper = Command::new(std::env::current_exe()?);
+    keeper
+        .arg("keep")
+        .arg(&name)
+        .arg(size.cols().to_string())
+        .arg(size.rows().to_string())
+        .args(order);
+    keeper
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    // SAFETY: fork の後、exec の前に、合図に安全な呼び出しだけをする。
+    unsafe {
+        keeper.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
+    }
+    keeper.spawn()?;
+    let socket = place::panes()?.join(format!("{name}.sock"));
+    for _ in 0..START_TRIES {
+        if socket.exists() {
+            return attach(&name);
+        }
+        thread::sleep(START_WAIT);
+    }
+    Err(io::Error::other("端末を始められません"))
+}

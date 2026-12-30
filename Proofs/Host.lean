@@ -48,4 +48,15 @@ theorem can_always_deny (grant : Grant) (kind : AskKind) :
     grant ≠ .read → gate grant kind .deny = .through := by
   cases grant <;> cases kind <;> simp [gate]
 
+/-- 端末に打ってよいか。`step.rs` の `keys` と同じ形。 -/
+def keys : Grant → Passage
+  | .type => .through
+  | .allow => .through
+  | .read => .held
+
+/-- 見るだけの iPhone は、端末に打てない。 -/
+theorem reader_keys_nothing (grant : Grant) :
+    keys grant = .through → grant ≠ .read := by
+  cases grant <;> simp [keys]
+
 end Host
