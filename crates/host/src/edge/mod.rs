@@ -3,4 +3,5 @@
 pub mod pair;
 pub mod place;
 pub mod run;
+pub mod vitals;
 pub mod wire;

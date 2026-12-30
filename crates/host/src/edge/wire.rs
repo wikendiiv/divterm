@@ -269,5 +269,6 @@ pub fn to_phone(note: &Note) -> String {
         Note::Panes(rows) => format!("{{\"panes\":{}}}", list(rows.iter().map(row))),
         Note::Chat(pane, message) => chat(*pane, message),
         Note::Usage(usage) => format!("{{\"usage\":{}}}", usage.text()),
+        Note::Vitals(vitals) => format!("{{\"host\":{}}}", vitals.text()),
     }
 }

@@ -111,6 +111,8 @@ pub enum Event {
     Chatted(Link, Message),
     Asked(Link, Option<CallId>, Vec<Ask>),
     Measured(Json),
+    /// Mac の CPU とメモリ。
+    Felt(Json),
     PhoneJoined(Link, Grant),
     PhoneLeft(Link),
     Watched {
@@ -156,6 +158,7 @@ pub enum Note {
     Panes(Vec<Row>),
     Chat(Link, Message),
     Usage(Json),
+    Vitals(Json),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -187,6 +190,7 @@ pub struct State {
     panes: Vec<Pane>,
     phones: Vec<Phone>,
     usage: Option<Json>,
+    vitals: Option<Json>,
 }
 
 /// スマホで数十画面分。これより古い行は、覚えない。
@@ -416,6 +420,16 @@ pub fn step(state: State, event: Event) -> (State, Vec<Send>) {
                 sends,
             )
         }
+        Event::Felt(vitals) => {
+            let sends = state.to_all(&Note::Vitals(vitals.clone()));
+            (
+                State {
+                    vitals: Some(vitals),
+                    ..state
+                },
+                sends,
+            )
+        }
         Event::PhoneJoined(link, grant) => {
             let phone = Phone {
                 link,
@@ -430,9 +444,11 @@ pub fn step(state: State, event: Event) -> (State, Vec<Send>) {
                 .collect();
             let next = State { phones, ..state };
             let usage = next.usage.clone().map(Note::Usage);
+            let vitals = next.vitals.clone().map(Note::Vitals);
+            let known = usage.into_iter().chain(vitals);
             let notes = [Note::Hello(grant), Note::Panes(next.rows())]
                 .into_iter()
-                .chain(usage);
+                .chain(known);
             let sends = notes.map(|note| Send::Phone(link, note)).collect();
             (next, sends)
         }

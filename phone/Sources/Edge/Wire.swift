@@ -69,7 +69,18 @@ enum Wire {
     if let usage = value["usage"] as? Dict {
       return [.usage(self.usage(usage))]
     }
+    if let host = value["host"] as? Dict {
+      return [.vitals(vitals(host))]
+    }
     return []
+  }
+
+  private static func vitals(_ value: Dict) -> Vitals {
+    guard let cpu = (value["cpu"] as? NSNumber)?.intValue, let percent = Percent(cpu),
+      let used = (value["memUsed"] as? NSNumber)?.intValue,
+      let total = (value["memTotal"] as? NSNumber)?.intValue
+    else { return .unknown }
+    return .known(cpu: percent, used: Tenths(count: used), total: Tenths(count: total))
   }
 
   private static func grant(_ word: String?) -> Grant {

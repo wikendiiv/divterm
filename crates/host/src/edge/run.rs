@@ -12,7 +12,7 @@ use std::sync::mpsc::{Sender, channel};
 use std::thread;
 use std::time::Duration;
 
-use super::{pair, place, wire};
+use super::{pair, place, vitals, wire};
 use crate::prim::Link;
 use crate::step::{Event, Grant, Send, State, step};
 
@@ -45,6 +45,7 @@ enum Came {
     Opened(Link, Role, Wire),
     Line(Link, String),
     Closed(Link),
+    Felt(crate::prim::Json),
 }
 
 impl Wire {
@@ -166,12 +167,19 @@ fn serve() -> io::Result<()> {
     let _ = std::fs::remove_file(&socket);
     let plugins = UnixListener::bind(&socket)?;
     let home = tailnet().unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST));
-    let phones = TcpListener::bind((home, PORT))?;
-    std::fs::write(place::address()?, format!("{home}:{PORT}\n"))?;
+    // 試す時は、動いているサーバーと別の口にする
+    let port = std::env::var("DIVTERM_NEXT_PORT")
+        .ok()
+        .and_then(|given| given.parse().ok())
+        .unwrap_or(PORT);
+    let phones = TcpListener::bind((home, port))?;
+    std::fs::write(place::address()?, format!("{home}:{port}\n"))?;
     let (came, comes) = channel();
     let for_phones = came.clone();
     thread::spawn(move || accept_plugins(&plugins, &came));
+    let for_vitals = for_phones.clone();
     thread::spawn(move || accept_phones(&phones, &for_phones));
+    thread::spawn(move || vitals::watch(|felt| for_vitals.send(Came::Felt(felt)).is_ok()));
 
     let mut wires: HashMap<Link, (Role, Wire)> = HashMap::new();
     let mut state = State::default();
@@ -195,6 +203,7 @@ fn serve() -> io::Result<()> {
                 Role::Phone => Some(Event::PhoneLeft(link)),
                 Role::Stranger => None,
             }),
+            Came::Felt(felt) => Some(Event::Felt(felt)),
         };
         if let Some(event) = event {
             let (next, sends) = step(state, event);

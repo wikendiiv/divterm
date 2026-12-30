@@ -127,6 +127,11 @@ enum Usage: Hashable, Sendable {
   case known(fiveHour: Window, week: Window)
 }
 
+enum Vitals: Hashable, Sendable {
+  case unknown
+  case known(cpu: Percent, used: Tenths, total: Tenths)
+}
+
 enum Current: Hashable, Sendable {
   case none
   case pane(PaneID)
@@ -150,10 +155,11 @@ struct Model: Sendable {
   let chat: Chat
   let drawer: Drawer
   let usage: Usage
+  let vitals: Vitals
 
   static let start = Model(
     link: .unpaired, grant: .read, panes: [], current: .none, chat: .empty, drawer: .closed,
-    usage: .unknown)
+    usage: .unknown, vitals: .unknown)
 }
 
 enum Event: Sendable {
@@ -162,6 +168,7 @@ enum Event: Sendable {
   case panes([Pane])
   case chat(PaneID, Whole, [Item], Ending)
   case usage(Usage)
+  case vitals(Vitals)
   case opened(PaneID)
   case toggledDrawer
   case closedDrawer
@@ -206,12 +213,12 @@ extension Model {
 
   func with(
     link: LinkState? = nil, grant: Grant? = nil, panes: [Pane]? = nil, current: Current? = nil,
-    chat: Chat? = nil, drawer: Drawer? = nil, usage: Usage? = nil
+    chat: Chat? = nil, drawer: Drawer? = nil, usage: Usage? = nil, vitals: Vitals? = nil
   ) -> Model {
     Model(
       link: link ?? self.link, grant: grant ?? self.grant, panes: panes ?? self.panes,
       current: current ?? self.current, chat: chat ?? self.chat, drawer: drawer ?? self.drawer,
-      usage: usage ?? self.usage)
+      usage: usage ?? self.usage, vitals: vitals ?? self.vitals)
   }
 }
 
@@ -253,6 +260,8 @@ func reduce(_ model: Model, _ event: Event) -> (Model, [Effect]) {
     return (model.with(chat: Chat(items: before + items, ending: kept)), [])
   case .usage(let usage):
     return (model.with(usage: usage), [])
+  case .vitals(let vitals):
+    return (model.with(vitals: vitals), [])
   case .opened(let pane):
     if model.current == .pane(pane) { return (model.with(drawer: .closed), []) }
     return (model.with(current: .pane(pane), chat: .empty, drawer: .closed), [.watch(pane)])

@@ -37,7 +37,7 @@ struct MainView: View {
       }
       .clipped()
       .animation(.easeInOut(duration: 0.22), value: model.drawer)
-      FooterView(usage: model.usage)
+      FooterView(usage: model.usage, vitals: model.vitals)
     }
   }
 
@@ -106,6 +106,7 @@ struct HeaderView: View {
 
 struct FooterView: View {
   let usage: Usage
+  let vitals: Vitals
 
   var body: some View {
     HStack(spacing: 12) {
@@ -122,6 +123,10 @@ struct FooterView: View {
       } else {
         Text("C").fontWeight(.bold).foregroundStyle(Ink.peach)
         Text("—").foregroundStyle(Ink.dim)
+      }
+      if case .known(let cpu, let used, let total) = vitals {
+        Text("CPU").foregroundStyle(Ink.dim) + Text(" \(cpu.value)%")
+        Text("MEM").foregroundStyle(Ink.dim) + Text(" \(used.text)/\(total.count / 10)G")
       }
       Spacer()
     }

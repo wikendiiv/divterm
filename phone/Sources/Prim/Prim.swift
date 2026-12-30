@@ -43,6 +43,13 @@ struct Percent: Hashable, Sendable {
   }
 }
 
+/// 0.1 GiB を 1 と数えた、メモリの量。
+struct Tenths: Hashable, Sendable {
+  let count: Int
+
+  var text: String { "\(count / 10).\(count % 10)" }
+}
+
 /// 1970 年からのミリ秒。
 struct Moment: Hashable, Sendable {
   let millis: Int64
