@@ -17,19 +17,30 @@ import Observation
   private(set) var marks = Marks.empty
   private(set) var manners = Manners.usual
   private(set) var notice = Label(text: "")
+  /// タブの行の右端に出す文。
+  var status = Label(text: "")
+  /// プラグインのペインで動かすもの。開く時に、1 度だけ使う。
+  var launches: [PaneName: Launch] = [:]
+  var openings: [PaneName: Opening] = [:]
+  /// 動いている、プラグインの操作の数。
+  var running = 0
+  /// 道具が出した知らせの数。
+  private(set) var notices = 0
+  /// ログインシェルの PATH。Finder から開いたアプリの PATH には、`gh` や `jq` の置き場がない。
+  private(set) var loginPath: String?
   private var keymap = Keymap.standard
   private var lead: KeyStroke?
   private var host: KeeperLink?
   private var count = 0
 
   /// 試す時は、別の置き場にできる。
-  private static let home =
+  static let home =
     ProcessInfo.processInfo.environment["DIVTERM_NEXT_HOME"].map { URL(fileURLWithPath: $0) }
     ?? FileManager.default.homeDirectoryForCurrentUser
-  private static let state = home.appendingPathComponent(".local/state/divterm-next")
+  static let state = home.appendingPathComponent(".local/state/divterm-next")
   private static let saved = state.appendingPathComponent("desk.json")
   /// 版の名前のない道。`mac/install` が置く。
-  private static let cli = home.appendingPathComponent(".local/share/divterm-next/bin/divterm-next")
+  static let cli = home.appendingPathComponent(".local/share/divterm-next/bin/divterm-next")
 
   private static func socket(_ name: PaneName) -> URL {
     state.appendingPathComponent("panes/\(name.text).sock")
@@ -67,6 +78,14 @@ import Observation
       }
     }
     if let focus = desk.tab?.focus { focusSoon(focus) }
+    watchStatus()
+    let shell = ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
+    Task.detached {
+      let said = Self.run(URL(fileURLWithPath: shell), ["-l", "-c", "printf %s \"$PATH\""])
+      await MainActor.run {
+        self.loginPath = said.status == 0 && !said.out.isEmpty ? said.out : nil
+      }
+    }
     listen()
     NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
       self?.pressed(event) == .some(true) ? nil : event
@@ -108,7 +127,7 @@ import Observation
     /// キーを押したことにして、本物と同じ道（`pressed`）に流す。`wait:3` は、3 秒待つ。
     private func pressAll(_ script: String) async {
       let codes: [String: UInt16] = [
-        "a": 0, "s": 1, "d": 2, "f": 3, "b": 11, "v": 9, "t": 17, "w": 13, "l": 37, "x": 7,
+        "a": 0, "s": 1, "d": 2, "f": 3, "b": 11, "v": 9, "t": 17, "w": 13, "l": 37, "x": 7, "i": 34,
       ]
       let flags: [(Mods, NSEvent.ModifierFlags)] = [
         (.control, .control), (.option, .option), (.shift, .shift), (.command, .command),
@@ -152,6 +171,7 @@ import Observation
   /// 道具の知らせを、窓の中に、しばらく出す。
   func notify(_ text: Label) {
     notice = text
+    notices += 1
     Task { @MainActor in
       try? await Task.sleep(for: .seconds(6))
       if self.notice == text { self.notice = Label(text: "") }
@@ -188,9 +208,12 @@ import Observation
     }
     let all = { (key: String) in pairs.filter { $0.0 == key }.map { Label(text: $0.1) } }
     let values = all("keybind")
+    let compat: Compat = all("herdr-compat").last == Label(text: "true") ? .on : .off
+    // 切の間は、プラグインのフォルダも読まない
+    let (plugins, unread) = compat == .on ? Self.plugins(all("herdr-plugin")) : ([], [])
     manners = Manners(
-      compat: all("herdr-compat").last == Label(text: "true") ? .on : .off,
-      ignored: Set(all("herdr-plugin-ignore")))
+      compat: compat, ignored: Set(all("herdr-plugin-ignore")), plugins: plugins,
+      skipped: all("tab-number-skip").last, status: all("tab-bar-status-command").last)
     let readings = values.map(reading)
     // `vn` のキー表。Ghostty の設定と同じファイルを、読むだけ
     let vsmodeFile = all("vsmode-keys-file").last.map {
@@ -206,7 +229,8 @@ import Observation
     keymap = readings.reduce(Keymap.standard) { $0.applying($1) }
       .with(vsmode: VsmodeKeys.reading(vsmodeValues))
     let unknown = readings.filter { if case .unknown = $0 { true } else { false } }.count
-    trouble = unknown == 0 ? "" : "設定：まだない操作 \(unknown) 行を飛ばしました"
+    let skipped = unknown == 0 ? [] : ["設定：まだない操作 \(unknown) 行を飛ばしました"]
+    trouble = (skipped + unread.map { "プラグイン：\($0)" }).joined(separator: "　")
   }
 
   private static let special: [UInt16: String] = [
@@ -277,7 +301,14 @@ import Observation
     case .closePane: handle(.close)
     case .nextTab: handle(.stepTab(.next))
     case .previousTab: handle(.stepTab(.previous))
-    case .tabAt(let at): handle(.tabAt(at))
+    case .tabAt(let at):
+      // 番号を付けないタブ（`GitHub`）は、数えない
+      let counted = manners.counted(desk.space?.tabs ?? [])
+      if counted.indices.contains(at.number - 1) { handle(.pickedTab(counted[at.number - 1].id)) }
+    case .plugin(let name):
+      if case .failure(let refusal) = runDeed(name, url: nil, from: nil) {
+        notify(Label(text: refusal.message))
+      }
     case .newSpace: handle(.newSpace)
     case .nextSpace: handle(.stepSpace(.next))
     case .previousSpace: handle(.stepSpace(.previous))
@@ -375,6 +406,7 @@ import Observation
   private func attach(_ name: PaneName) {
     let session = Session(name: name, socket: Self.socket(name))
     session.onEnd = { [weak self] in self?.ended(name) }
+    session.onLink = { [weak self] link in self?.openLink(link, from: name) }
     sessions[name] = session
   }
 
@@ -388,6 +420,7 @@ import Observation
   private func spawn(_ name: PaneName) {
     let cli = Self.cli
     let home = Self.home
+    let launch = launches.removeValue(forKey: name)
     // herdr の道具に見せるものは、設定で頼まれた時だけ渡す。親から来た分は、いつも消す
     let space = desk.spaces.first { $0.panes.contains(name) }
     let tab = space?.tabs.first { $0.tree.leaves.contains(name) }
@@ -398,13 +431,16 @@ import Observation
         "DIVTERM_NEXT_SPACE": space.map { "s\($0.id.number)" } ?? "",
       ] : [:]
     let ours = ["DIVTERM_NEXT_HERDR", "DIVTERM_NEXT_TAB", "DIVTERM_NEXT_SPACE"]
-    let inherited = ProcessInfo.processInfo.environment.filter { !ours.contains($0.key) }
+    let inherited = ProcessInfo.processInfo.environment.filter {
+      !ours.contains($0.key) && !$0.key.hasPrefix("HERDR_")
+    }
     Task.detached {
       let process = Process()
       process.executableURL = cli
-      process.arguments = ["spawn", name.text, "80", "24"]
-      process.currentDirectoryURL = home
-      process.environment = inherited.merging(["HOME": home.path]) { $1 }.merging(herdr) { $1 }
+      process.arguments = ["spawn", name.text, "80", "24"] + (launch?.command ?? [])
+      process.currentDirectoryURL = launch?.cwd ?? home
+      process.environment = inherited.merging(["HOME": home.path]) { $1 }
+        .merging(launch?.env ?? [:]) { $1 }.merging(herdr) { $1 }
       let failed: String
       do {
         try process.run()
@@ -417,10 +453,11 @@ import Observation
         self.trouble = failed
         if failed.isEmpty {
           self.attach(name)
-          self.focusSoon(name)
+          if self.desk.tab?.focus == name { self.focusSoon(name) }
         } else {
           self.handle(.ended(name))
         }
+        self.opened(name, failed: failed)
       }
     }
   }

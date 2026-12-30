@@ -76,6 +76,7 @@ final class KeeperLink: @unchecked Sendable {
   private(set) var program = Label(text: "")
   @ObservationIgnored private var link: KeeperLink?
   @ObservationIgnored var onEnd: () -> Void = {}
+  @ObservationIgnored var onLink: (String) -> Void = { _ in }
 
   init(name: PaneName, socket: URL) {
     self.name = name
@@ -133,7 +134,7 @@ final class KeeperLink: @unchecked Sendable {
   nonisolated func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
   nonisolated func scrolled(source: TerminalView, position: Double) {}
   nonisolated func requestOpenLink(source: TerminalView, link: String, params: [String: String]) {
-    if let url = URL(string: link) { Task { @MainActor in NSWorkspace.shared.open(url) } }
+    Task { @MainActor in self.onLink(link) }
   }
   nonisolated func bell(source: TerminalView) {}
   nonisolated func clipboardCopy(source: TerminalView, content: Data) {

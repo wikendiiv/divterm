@@ -35,7 +35,11 @@ herdr の道具（`vn`・GitHub のプラグイン）のための口がありま
 
 - `vn` のペイン（印 `vsmode=on`）では、`vsmode-keys-file` のキー表 `vnvim` のキーを、アプリで受けずに nvim へ渡します。Cmd のキーは、nvim が `<D-…>` と読める形（CSI u）で送ります。
 
-まだないもの：プラグインの操作とペイン（`plugin:hd.github.toggle` など）、右クリックの行き先、作業ツリー、検索・コピーなどの操作。
+- プラグイン：設定の `herdr-plugin = <フォルダ>` の `herdr-plugin.toml` を読みます。操作（キーの `plugin:hd.github.toggle`、`herdr plugin action invoke`）、ペイン（`herdr plugin pane open`・`focus`・`close`）、リンクの式が動きます。イベントは動かしません。
+- `tab-number-skip` の名前のタブは、番号を付けず、番号で選ぶ時も数えません。`tab-bar-status-command` の出力を、タブの行の右端に出します（60 秒おき）。
+- プラグインの控えは `~/.local/state/divterm-next/scripts/` に置きます。普段の herdr の置き場には書きません。
+
+まだないもの：右クリックの行き先、作業ツリー、検索・コピーなどの操作。再起動の後、プラグインのペインは、ふつうのシェルで戻ります。
 
 ## 使う
 

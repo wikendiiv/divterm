@@ -190,6 +190,17 @@ enum DeskEvent: Sendable {
   case closed(PaneName)
   case focusToward(PaneName, Toward)
   case resized(PaneName, Toward)
+  /// プラグインが、新しいタブにペインを開いた。
+  case openedTab(SpaceID, PaneName, Attention)
+  /// プラグインが、`target` を分けてペインを開いた。
+  case openedSplit(PaneName, Axis, PaneName, Attention)
+  /// どこにあるペインでも、前に出して、打つ先にする。
+  case shownPane(PaneName)
+}
+
+/// 開いたペインを、前に出すか。
+enum Attention: Hashable, Sendable {
+  case focus, background
 }
 
 enum DeskEffect: Hashable, Sendable {
@@ -347,6 +358,29 @@ func reduce(_ desk: Desk, _ event: DeskEvent) -> (Desk, [DeskEffect]) {
     let moved = desk.spaces.map { $0.replacing(home.with(tree: home.tree, focus: next)) }
     let after = desk.with(spaces: moved)
     return (after, after.tab?.id == home.id ? [.focus(next)] : [])
+  case .openedTab(let home, let name, let attention):
+    guard let target = desk.spaces.first(where: { $0.id == home }) else { return (desk, []) }
+    let tab = Tab(id: TabID(number: desk.next.number), tree: .leaf(name), focus: name)
+    let isShown = attention == .focus || target.tabs.isEmpty
+    let grown = target.with(tabs: target.tabs + [tab], front: isShown ? .tab(tab.id) : target.front)
+    let next = desk.replacing(grown).with(
+      front: attention == .focus ? home : desk.front, next: desk.next.after)
+    return (next, [.spawn(name)] + (next.tab?.id == tab.id ? [.focus(name)] : []))
+  case .openedSplit(let target, let axis, let name, let attention):
+    let homes = desk.spaces.flatMap(\.tabs).filter { $0.tree.leaves.contains(target) }
+    guard let home = homes.first else { return (desk, []) }
+    let tree = home.tree.splitting(axis, at: target, new: name)
+    let grown = home.with(tree: tree, focus: attention == .focus ? name : home.focus)
+    let next = desk.with(spaces: desk.spaces.map { $0.replacing(grown) })
+    let isSeen = attention == .focus && next.tab?.id == home.id
+    return (next, [.spawn(name)] + (isSeen ? [.focus(name)] : []))
+  case .shownPane(let name):
+    guard let space = desk.spaces.first(where: { $0.panes.contains(name) }),
+      let tab = space.tabs.first(where: { $0.tree.leaves.contains(name) })
+    else { return (desk, []) }
+    let focused = space.replacing(tab.with(tree: tab.tree, focus: name))
+    let shown = focused.with(tabs: focused.tabs, front: .tab(tab.id))
+    return (desk.replacing(shown).with(front: space.id), [.focus(name)])
   case .resized(let name, let toward):
     let resized = desk.spaces.map { each in
       each.with(

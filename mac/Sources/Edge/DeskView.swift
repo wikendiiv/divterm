@@ -130,12 +130,14 @@ struct TabBarView: View {
 
   var body: some View {
     HStack(spacing: 1) {
-      ForEach(Array(space.tabs.enumerated()), id: \.element.id) { at, tab in
+      let counted = store.manners.counted(space.tabs).map(\.id)
+      ForEach(space.tabs) { tab in
         let isFront = space.front == .tab(tab.id)
+        let number = counted.firstIndex(of: tab.id).map { "\($0 + 1) " } ?? ""
         Button {
           store.handle(.pickedTab(tab.id))
         } label: {
-          Text("\(at + 1) \(store.title(of: tab).text)")
+          Text("\(number)\(store.title(of: tab).text)")
             .font(.small11).lineLimit(1).foregroundStyle(isFront ? Ink.text : Ink.dim)
             .padding(.horizontal, 12).frame(height: 26)
             .background(isFront ? Ink.ground : Ink.board)
@@ -143,6 +145,8 @@ struct TabBarView: View {
         .buttonStyle(.plain)
       }
       Spacer()
+      Text(store.status.text).font(.small11).foregroundStyle(Ink.dim).lineLimit(1)
+        .padding(.trailing, 10)
     }
     .frame(height: 26).background(Ink.floor)
   }

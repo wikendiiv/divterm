@@ -320,6 +320,10 @@ pub fn keep(rest: &[String]) -> io::Result<()> {
 
     let (master, slave) = open_pty(size)?;
     let mut child = Command::new(program);
+    if order.is_empty() {
+        // 端末のアプリと同じに、ログインシェルとして始める。Finder から開いても、PATH がいつもの形になる
+        child.arg0(format!("-{}", short(program)));
+    }
     child
         .args(args)
         .env("TERM", "xterm-256color")
@@ -408,11 +412,15 @@ const HERDR_NAMES: [(&str, &str); 2] = [
 ///
 /// 渡さない時は、親から来た `HERDR_` も消す。残ると、中の道具が、普段の herdr に話しかける。
 fn herdr_env(child: &mut Command, name: &str) -> io::Result<()> {
+    let is_asked = std::env::var_os("DIVTERM_NEXT_HERDR").is_some();
     let inherited = std::env::vars_os().filter_map(|(key, _)| key.into_string().ok());
-    for key in inherited.filter(|key| key.starts_with("HERDR_")) {
+    // プラグインのペインに見せるもの（`HERDR_PLUGIN_`）は、PC のアプリが作って渡してくる
+    let dropped =
+        |key: &String| key.starts_with("HERDR_") && !(is_asked && key.starts_with("HERDR_PLUGIN_"));
+    for key in inherited.filter(dropped) {
         child.env_remove(key);
     }
-    if std::env::var_os("DIVTERM_NEXT_HERDR").is_none() {
+    if !is_asked {
         return Ok(());
     }
     let command = place::lay_herdr()?;

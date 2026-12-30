@@ -3,14 +3,14 @@ import Foundation
 /// herdr の道具（`vn`・GitHub のプラグイン）の頼みに、今の並びで答える。形は、本物の herdr に合わせる。
 /// 何をするかは `reduce` が決める。ここは、言葉を訳すだけ。
 
-private struct Refusal: Error {
+struct Refusal: Error {
   let code: String
   let message: String
 }
 
-private typealias Answer = Result<[String: Any], Refusal>
+typealias Answer = Result<[String: Any], Refusal>
 
-private func refuse(_ code: String, _ message: String) -> Answer {
+func refuse(_ code: String, _ message: String) -> Answer {
   .failure(Refusal(code: code, message: message))
 }
 
@@ -22,10 +22,21 @@ extension Store {
     guard let guest = ask["guest"] as? NSNumber else { return }
     let request = ask["request"] as? [String: Any]
     let id = request?["id"] ?? NSNull()
+    let method = request?["method"] as? String ?? ""
+    let params = request?["params"] as? [String: Any] ?? [:]
+    // ペインを開く頼みは、開けてから答える
+    if method == "plugin.pane.open", manners.compat == .on {
+      if let refusal = openEntry(params, Opening(guest: guest, id: id)) {
+        answer(guest, id, .failure(refusal))
+      }
+      return
+    }
     let answer: Answer =
-      request.map { request in
-        serve(request["method"] as? String ?? "", request["params"] as? [String: Any] ?? [:])
-      } ?? refuse("invalid_request", "読めない頼みです")
+      request.map { _ in serve(method, params) } ?? refuse("invalid_request", "読めない頼みです")
+    self.answer(guest, id, answer)
+  }
+
+  func answer(_ guest: NSNumber, _ id: Any, _ answer: Answer) {
     let line: [String: Any]
     switch answer {
     case .success(let result):
@@ -157,17 +168,22 @@ extension Store {
     case "plugin.action.invoke":
       let action = params["action_id"] as? String ?? ""
       let name = (params["plugin_id"] as? String).map { "\($0).\(action)" } ?? action
-      guard manners.ignored.contains(Label(text: name)) else {
-        return refuse("plugin_action_not_found", "その操作は、まだありません")
+      return runDeed(Label(text: name), url: nil, from: nil).map { ["type": "ok"] }
+    case "plugin.pane.focus":
+      return place(in: params).map { found in
+        handle(.shownPane(found.2))
+        return [
+          "type": "plugin_pane_focused",
+          "plugin_pane": ["pane": paneInfo(found.0, found.1, found.2)],
+        ]
       }
-      return fine
     default:
       return refuse("unknown_method", "知らない頼みです")
     }
   }
 
   /// 書いていなければ、全部の Space。
-  private func spaces(in params: [String: Any]) -> Result<[Space], Refusal> {
+  func spaces(in params: [String: Any]) -> Result<[Space], Refusal> {
     guard let name = params["workspace_id"] as? String else { return .success(desk.spaces) }
     let found = desk.spaces.filter { "s\($0.id.number)" == name }
     return found.isEmpty
@@ -176,7 +192,7 @@ extension Store {
   }
 
   /// 書いていなければ、打つ先のペイン。
-  private func place(in params: [String: Any]) -> Result<(Space, Tab, PaneName), Refusal> {
+  func place(in params: [String: Any]) -> Result<(Space, Tab, PaneName), Refusal> {
     let name = (params["pane_id"] as? String).map(PaneName.init(text:)) ?? desk.tab?.focus
     let found = desk.spaces.lazy.flatMap { space in
       space.tabs.compactMap { tab in
@@ -187,31 +203,31 @@ extension Store {
       ?? .failure(Refusal(code: "pane_not_found", message: "そのペインはありません"))
   }
 
-  private func tab(in params: [String: Any]) -> Result<TabID, Refusal> {
+  func tab(in params: [String: Any]) -> Result<TabID, Refusal> {
     let name = params["tab_id"] as? String ?? ""
     let found = desk.spaces.flatMap(\.tabs).first { "t\($0.id.number)" == name }
     return found.map { .success($0.id) }
       ?? .failure(Refusal(code: "tab_not_found", message: "そのタブはありません"))
   }
 
-  private func toward(_ params: [String: Any]) -> Result<Toward, Refusal> {
+  func toward(_ params: [String: Any]) -> Result<Toward, Refusal> {
     (params["direction"] as? String).flatMap(Toward.init(name:)).map { .success($0) }
       ?? .failure(Refusal(code: "invalid_params", message: "direction が要ります"))
   }
 
-  private func tokens(_ marks: [Label: Label]?) -> [String: String] {
+  func tokens(_ marks: [Label: Label]?) -> [String: String] {
     Dictionary(uniqueKeysWithValues: (marks ?? [:]).map { ($0.key.text, $0.value.text) })
   }
 
   /// 人の対応が要るものを先に見せる。
-  private func status(_ panes: [PaneName]) -> String {
+  func status(_ panes: [PaneName]) -> String {
     let works = panes.compactMap { board.works[$0] }
     if works.contains(.waiting) { return "blocked" }
     if works.contains(.working) { return "working" }
     return works.isEmpty ? "unknown" : "idle"
   }
 
-  private func paneInfo(_ space: Space, _ tab: Tab, _ name: PaneName) -> [String: Any] {
+  func paneInfo(_ space: Space, _ tab: Tab, _ name: PaneName) -> [String: Any] {
     let isSeen = space.id == desk.front && space.front == .tab(tab.id) && tab.focus == name
     let folder = Self.folder(of: name).map { $0 as Any } ?? NSNull()
     return [
@@ -223,7 +239,7 @@ extension Store {
     ]
   }
 
-  private func tabInfos(_ spaces: [Space]) -> [[String: Any]] {
+  func tabInfos(_ spaces: [Space]) -> [[String: Any]] {
     spaces.flatMap { space in
       space.tabs.enumerated().map { at, tab -> [String: Any] in
         [
@@ -236,7 +252,7 @@ extension Store {
     }
   }
 
-  private func tabInfo(_ id: TabID) -> [String: Any] {
+  func tabInfo(_ id: TabID) -> [String: Any] {
     let found = tabInfos(desk.spaces).first { $0["tab_id"] as? String == "t\(id.number)" }
     return ["type": "tab_info", "tab": found.map { $0 as Any } ?? NSNull()]
   }

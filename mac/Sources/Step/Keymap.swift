@@ -12,6 +12,8 @@ enum Action: Hashable, Sendable {
   case toggleSidebar, reloadConfig
   /// 決まった文字を、中のプログラムに送る。
   case sendText(Label)
+  /// プラグインの操作（`plugin:hd.github.toggle`）。
+  case plugin(Label)
 }
 
 struct Binding: Hashable, Sendable {
@@ -133,6 +135,7 @@ private func named(_ name: Label) -> Action? {
   if head.text == "goto_tab" { return Ordinal(text: value.text).map(Action.tabAt) }
   if head.text == "goto_space" { return Ordinal(text: value.text).map(Action.spaceAt) }
   if head.text == "text" { return .sendText(value) }
+  if head.text == "plugin" { return .plugin(value) }
   if head.text == "focus_pane" { return Toward(name: value.text).map(Action.focusPane) }
   if head.text == "resize_pane" { return Toward(name: value.text).map(Action.resizePane) }
   return nil

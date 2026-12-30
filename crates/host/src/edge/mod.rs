@@ -3,6 +3,7 @@
 pub mod bark;
 pub mod herdr;
 pub mod keep;
+pub mod manifest;
 pub mod pair;
 pub mod place;
 pub mod run;
