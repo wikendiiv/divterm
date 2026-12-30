@@ -23,7 +23,9 @@ Mac で [Claude Code](https://code.claude.com/docs) を何枚も並べて動か�
 | `Proofs` | 決まりの証明（Lean 4）。例：「許す」が通るのは、印の付いた iPhone だけ |
 | `tools` | コードの形を見る lint と、git のフック |
 
-まだないもの：Mac のアプリ（分割・タブ）、再起動の後の復元。
+Mac のアプリ（`mac/`）は最初の形です：横の一覧・Space・タブ・分割。閉じても中は続き、開き直すと並びと画面が戻ります。
+
+まだないもの：Mac のアプリの一覧に出す `claude` の状態と最下部の使用量、再起動の後の復元、設定ファイルの互換。
 
 ## 使う
 
@@ -36,6 +38,7 @@ phone/install                          # つないだ iPhone に入れる
 target/release/divterm-next pair       # QR が出る。iPhone のカメラで読む
 target/release/divterm-next claude     # iPhone から見える claude を始める
 target/release/divterm-next shell      # iPhone から見える端末を始める（nvim なら shell nvim）
+mac/install                            # Mac のアプリを ~/Applications/DivTerm Next.app に置く
 ```
 
 - `pair` に `--can-allow` を付けると、その iPhone から「許可」も押せます。付けなければ、断ることだけができます。

@@ -1,0 +1,153 @@
+import SwiftTerm
+import SwiftUI
+
+private struct TermHost: NSViewRepresentable {
+  let session: Session
+
+  func makeNSView(context: Context) -> TerminalView { session.view }
+
+  func updateNSView(_ view: TerminalView, context: Context) {}
+}
+
+/// 分割の木を、そのまま並べる。
+struct TreeView: View {
+  let store: Store
+  let tree: Tree
+  let focus: PaneName
+
+  var body: some View {
+    switch tree {
+    case .leaf(let name):
+      Group {
+        if let session = store.sessions[name] {
+          TermHost(session: session).id(name)
+        } else {
+          Text("始めています…").foregroundStyle(Ink.dim)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+      }
+      .padding(2).background(Ink.ground)
+      .overlay(alignment: .top) { (name == focus ? Ink.blue : Ink.face).frame(height: 1) }
+    case .split(.side, let first, let second):
+      HStack(spacing: 1) {
+        TreeView(store: store, tree: first, focus: focus)
+        TreeView(store: store, tree: second, focus: focus)
+      }
+    case .split(.stack, let first, let second):
+      VStack(spacing: 1) {
+        TreeView(store: store, tree: first, focus: focus)
+        TreeView(store: store, tree: second, focus: focus)
+      }
+    }
+  }
+}
+
+struct SidebarView: View {
+  let store: Store
+
+  var body: some View {
+    let desk = store.desk
+    VStack(alignment: .leading, spacing: 0) {
+      ScrollView {
+        VStack(alignment: .leading, spacing: 2) {
+          ForEach(desk.spaces) { space in
+            let isFront = space.id == desk.front
+            Button {
+              store.handle(.pickedSpace(space.id))
+            } label: {
+              Text("Space \(space.name.text)").font(.bold13)
+                .foregroundStyle(isFront ? Ink.blue : Ink.mid)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .buttonStyle(.plain).padding(.horizontal, 8).padding(.top, 8)
+            ForEach(space.tabs) { tab in
+              ForEach(tab.tree.leaves, id: \.self) { name in
+                row(space: space, tab: tab, name: name, isFront: isFront)
+              }
+            }
+          }
+        }
+      }
+      Button("＋ Space") { store.handle(.newSpace) }
+        .buttonStyle(.plain).foregroundStyle(Ink.dim).padding(8)
+    }
+    .frame(width: 190).background(Ink.board)
+  }
+
+  private func row(space: Space, tab: Tab, name: PaneName, isFront: Bool) -> some View {
+    let session = store.sessions[name]
+    let isHere = isFront && space.front == .tab(tab.id) && tab.focus == name
+    return Button {
+      store.handle(.pickedSpace(space.id))
+      store.handle(.pickedTab(tab.id))
+      store.handle(.focused(name))
+      store.handle(.stepPane(.next))
+      store.handle(.stepPane(.previous))
+    } label: {
+      HStack(spacing: 6) {
+        Text(session?.folder.text ?? "…").foregroundStyle(isHere ? Ink.text : Ink.mid)
+        Text(session?.program.text ?? "").foregroundStyle(Ink.dim)
+        Spacer()
+      }
+      .font(.small11).lineLimit(1).padding(.horizontal, 14).padding(.vertical, 3)
+      .background(isHere ? Ink.face : SwiftUI.Color.clear)
+    }
+    .buttonStyle(.plain)
+  }
+}
+
+struct TabBarView: View {
+  let store: Store
+  let space: Space
+
+  var body: some View {
+    HStack(spacing: 1) {
+      ForEach(Array(space.tabs.enumerated()), id: \.element.id) { at, tab in
+        let isFront = space.front == .tab(tab.id)
+        Button {
+          store.handle(.pickedTab(tab.id))
+        } label: {
+          Text("\(at + 1) \(store.sessions[tab.focus]?.folder.text ?? "…")")
+            .font(.small11).lineLimit(1).foregroundStyle(isFront ? Ink.text : Ink.dim)
+            .padding(.horizontal, 12).frame(height: 26)
+            .background(isFront ? Ink.ground : Ink.board)
+        }
+        .buttonStyle(.plain)
+      }
+      Spacer()
+    }
+    .frame(height: 26).background(Ink.floor)
+  }
+}
+
+struct DeskView: View {
+  let store: Store
+
+  var body: some View {
+    let desk = store.desk
+    HStack(spacing: 0) {
+      SidebarView(store: store)
+      VStack(spacing: 0) {
+        if let space = desk.space {
+          TabBarView(store: store, space: space)
+          if let tab = space.tab {
+            TreeView(store: store, tree: tab.tree, focus: tab.focus).background(Ink.face)
+          } else {
+            VStack(spacing: 6) {
+              Text("ペインがありません").font(.bold13)
+              Text("⌘T で開きます。⌘D で右に、⇧⌘D で下に分けます。").foregroundStyle(Ink.mid)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity).background(Ink.ground)
+          }
+        }
+        HStack(spacing: 12) {
+          Text("ペイン \(desk.panes.count)").foregroundStyle(Ink.dim)
+          Text(store.trouble).foregroundStyle(Ink.peach)
+          Spacer()
+        }
+        .font(.small11).padding(.horizontal, 10).frame(height: 22).background(Ink.floor)
+      }
+    }
+    .font(.body13).foregroundStyle(Ink.text)
+  }
+}

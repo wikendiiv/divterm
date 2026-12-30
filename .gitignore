@@ -6,3 +6,4 @@ target/
 phone/build/
 xcuserdata/
 *.xcuserstate
+mac/build/

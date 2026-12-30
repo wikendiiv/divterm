@@ -1,0 +1,18 @@
+#!/bin/sh
+# Mac のアプリを組み立てて、~/Applications/DivTerm Next.app に置く。今の DivTerm とは別の名前・別の置き場。
+set -eu
+cd "$(dirname "$0")/.."
+cargo build --release --quiet
+bin="$HOME/.local/share/divterm-next/bin"
+mkdir -p "$bin"
+# 版の名前のない道に、入れ替える。動いている端末は、前のものを使い続ける
+cp target/release/divterm-next "$bin/divterm-next.new"
+mv "$bin/divterm-next.new" "$bin/divterm-next"
+xcodebuild -project mac/DivTermNext.xcodeproj -scheme DivTermNext -configuration Release \
+  -derivedDataPath mac/build build 2>&1 | grep -E "error|BUILD" || true
+app="mac/build/Build/Products/Release/DivTerm Next.app"
+[ -d "$app" ] || { echo "組み立てに失敗しました"; exit 1; }
+mkdir -p "$HOME/Applications"
+rm -rf "$HOME/Applications/DivTerm Next.app"
+cp -R "$app" "$HOME/Applications/"
+echo "置きました：~/Applications/DivTerm Next.app"
