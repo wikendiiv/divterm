@@ -1,0 +1,6 @@
+//! OS と通信に触る所。判断は `step` に置く。
+
+pub mod pair;
+pub mod place;
+pub mod run;
+pub mod wire;

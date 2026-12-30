@@ -1,0 +1,273 @@
+//! 行の JSON と、型の付いた出来事の間を訳す。
+#![allow(clippy::disallowed_types)]
+
+use serde_json::{Value, json};
+
+use crate::prim::{CallId, Json, Link, TurnNumber, Word};
+use crate::step::{
+    Ask, AskKind, Choice, Doing, Ended, Event, Grant, Message, News, Note, Order, Row, Status,
+    Tail, Typed, Whole,
+};
+
+const ASKING: [&str; 2] = ["permission prompt", "input needed"];
+
+fn word(value: &Value, key: &str) -> Option<Word> {
+    Word::new(value.get(key)?.as_str()?)
+}
+
+fn doing(value: &Value) -> Doing {
+    let waits = value.get("waitingFor").and_then(Value::as_str);
+    match value.get("status").and_then(Value::as_str) {
+        Some("busy") => Doing::Busy,
+        // 設定の画面を開いただけの時も「待っている」になる
+        Some("waiting") if waits.is_some_and(|what| ASKING.contains(&what)) => Doing::Waiting,
+        _ => Doing::Idle,
+    }
+}
+
+fn ended(value: &Value) -> Ended {
+    match value.get("reason").and_then(Value::as_str) {
+        None => Ended::Never,
+        Some("answer") => Ended::Done,
+        Some("aborted") => Ended::Stopped,
+        Some(_) => Ended::Failed,
+    }
+}
+
+fn news(args: &Value) -> Option<News> {
+    match args.get("type")?.as_str()? {
+        "hello" => {
+            let state = args.get("state")?;
+            let is_running = args.get("isRunning").and_then(Value::as_bool) == Some(true);
+            let now = if is_running {
+                Doing::Busy
+            } else {
+                doing(state)
+            };
+            Some(News::Hello(
+                now,
+                args.get("last").map_or(Ended::Never, ended),
+            ))
+        }
+        "state" => Some(News::Now(doing(args))),
+        "turn" => Some(News::Began),
+        "end" => Some(News::Ended(ended(args))),
+        "switch" => Some(News::Switched),
+        _ => None,
+    }
+}
+
+fn message(args: &Value) -> Option<Message> {
+    let is_first = args.get("part")?.as_u64()? == 0 && args.get("isWhole")?.as_bool()?;
+    let whole = if is_first { Whole::Fresh } else { Whole::More };
+    let items = args
+        .get("items")?
+        .as_array()?
+        .iter()
+        .map(Json::of)
+        .collect();
+    let tail = if args.get("isLast")?.as_bool()? {
+        let turn = args
+            .get("turn")
+            .and_then(Value::as_u64)
+            .and_then(TurnNumber::new);
+        Some(Tail {
+            live: Json::of(args.get("live")?),
+            talk: word(args, "talk")?,
+            turn,
+        })
+    } else {
+        None
+    };
+    Some(Message { whole, items, tail })
+}
+
+fn ask(value: &Value) -> Option<Ask> {
+    let kind = match value.get("kind")?.as_str()? {
+        "permit" => AskKind::Permit,
+        "question" => AskKind::Question,
+        "plan" => AskKind::Plan,
+        _ => return None,
+    };
+    Some(Ask {
+        id: word(value, "id")?,
+        kind,
+        body: Json::of(value),
+    })
+}
+
+/// プラグインから来た 1 行。読めない行は捨てる。
+pub fn from_plugin(link: Link, line: &str) -> Option<Event> {
+    let value: Value = serde_json::from_str(line).ok()?;
+    if let Some(hello) = value.get("hello") {
+        let name = hello
+            .get("folder")
+            .and_then(Value::as_str)
+            .unwrap_or("claude");
+        return Some(Event::PluginJoined(
+            link,
+            Word::cut(name).or_else(|| Word::new("claude"))?,
+        ));
+    }
+    let args = value.get("args")?;
+    match value.get("op")?.as_str()? {
+        "agent.tell" => Some(Event::Told(link, news(args)?)),
+        "agent.chat" => Some(Event::Chatted(link, message(args)?)),
+        "agent.asks" => {
+            let call = value
+                .get("id")
+                .and_then(Value::as_u64)
+                .and_then(CallId::new);
+            let asks = args
+                .get("asks")?
+                .as_array()?
+                .iter()
+                .filter_map(ask)
+                .collect();
+            Some(Event::Asked(link, call, asks))
+        }
+        "agent.usage" => Some(Event::Measured(Json::of(args))),
+        _ => None,
+    }
+}
+
+pub fn to_plugin(order: &Order) -> String {
+    match order {
+        Order::Welcome => {
+            json!({"allow": true, "chat": true, "asks": true, "usage": true}).to_string()
+        }
+        Order::Heard(call) => json!({"id": call.number()}).to_string(),
+        Order::Say(say) => format!("{{\"say\":{}}}", say.text()),
+        Order::Retry(say) => format!("{{\"retry\":{}}}", say.text()),
+        Order::Forget(say) => format!("{{\"forget\":{}}}", say.text()),
+        Order::Stop(talk, turn) => {
+            json!({"stop": {"talk": talk.text(), "turn": turn.number()}}).to_string()
+        }
+        Order::Answer(answer) => format!("{{\"answer\":{}}}", answer.text()),
+    }
+}
+
+/// iPhone の最初の 1 行から、合言葉を取り出す。
+pub fn token_of(line: &str) -> Option<String> {
+    let value: Value = serde_json::from_str(line).ok()?;
+    Some(value.get("hello")?.get("token")?.as_str()?.to_owned())
+}
+
+fn pane_of(value: &Value) -> Option<Link> {
+    Link::new(value.get("pane")?.as_u64()?)
+}
+
+pub fn from_phone(phone: Link, line: &str) -> Option<Event> {
+    let value: Value = serde_json::from_str(line).ok()?;
+    let typed = |pane: Link, typed: Typed| Event::Typed { phone, pane, typed };
+    if let Some(pane) = value
+        .get("watch")
+        .and_then(Value::as_u64)
+        .and_then(Link::new)
+    {
+        return Some(Event::Watched { phone, pane });
+    }
+    if let Some(say) = value.get("say") {
+        return Some(typed(pane_of(say)?, Typed::Say(Json::of(say.get("say")?))));
+    }
+    if let Some(say) = value.get("retry") {
+        return Some(typed(
+            pane_of(say)?,
+            Typed::Retry(Json::of(say.get("retry")?)),
+        ));
+    }
+    if let Some(say) = value.get("forget") {
+        return Some(typed(
+            pane_of(say)?,
+            Typed::Forget(Json::of(say.get("forget")?)),
+        ));
+    }
+    if let Some(stop) = value.get("stop") {
+        let turn = TurnNumber::new(stop.get("turn")?.as_u64()?)?;
+        return Some(typed(
+            pane_of(stop)?,
+            Typed::Stop(word(stop, "talk")?, turn),
+        ));
+    }
+    let answer = value.get("answer")?;
+    let body = answer.get("answer")?;
+    let is_allowed = body.get("allow").and_then(Value::as_bool) != Some(false);
+    let choice = if is_allowed {
+        Choice::Allow
+    } else {
+        Choice::Deny
+    };
+    Some(Event::Answered {
+        phone,
+        pane: pane_of(answer)?,
+        ask: word(body, "id")?,
+        choice,
+        body: Json::of(body),
+    })
+}
+
+pub fn grant_word(grant: Grant) -> &'static str {
+    match grant {
+        Grant::Read => "read",
+        Grant::Type => "type",
+        Grant::Allow => "allow",
+    }
+}
+
+pub fn grant_of(raw: &str) -> Option<Grant> {
+    [Grant::Read, Grant::Type, Grant::Allow]
+        .into_iter()
+        .find(|grant| grant_word(*grant) == raw)
+}
+
+fn status_word(status: Status) -> &'static str {
+    match status {
+        Status::Working => "working",
+        Status::Approval => "approval",
+        Status::Question => "question",
+        Status::Plan => "plan",
+        Status::Done => "done",
+        Status::Stopped => "stopped",
+        Status::Failed => "failed",
+        Status::Idle => "idle",
+    }
+}
+
+fn list(items: impl Iterator<Item = String>) -> String {
+    format!("[{}]", items.collect::<Vec<_>>().join(","))
+}
+
+fn row(row: &Row) -> String {
+    let asks = list(row.asks.iter().map(|ask| ask.body.text().to_owned()));
+    let head = json!({"id": row.pane.number(), "space": "claude", "tab": row.folder.text(), "label": "Claude", "kind": "agent", "status": status_word(row.status)});
+    let head = head.to_string();
+    format!("{},\"asks\":{asks}}}", head.trim_end_matches('}'))
+}
+
+fn chat(pane: Link, message: &Message) -> String {
+    let items = list(message.items.iter().map(|item| item.text().to_owned()));
+    let tail = message.tail.as_ref().map_or("null".to_owned(), |tail| {
+        let turn = tail.turn.map_or(Value::Null, |turn| json!(turn.number()));
+        format!(
+            "{{\"live\":{},\"talk\":{},\"turn\":{turn}}}",
+            tail.live.text(),
+            tail.talk.quoted().text()
+        )
+    });
+    let is_whole = message.whole == Whole::Fresh;
+    format!(
+        "{{\"chat\":{{\"pane\":{},\"whole\":{is_whole},\"items\":{items},\"tail\":{tail}}}}}",
+        pane.number()
+    )
+}
+
+pub fn to_phone(note: &Note) -> String {
+    match note {
+        Note::Hello(grant) => {
+            json!({"hello": {"grant": grant_word(*grant), "form": 1}}).to_string()
+        }
+        Note::Panes(rows) => format!("{{\"panes\":{}}}", list(rows.iter().map(row))),
+        Note::Chat(pane, message) => chat(*pane, message),
+        Note::Usage(usage) => format!("{{\"usage\":{}}}", usage.text()),
+    }
+}

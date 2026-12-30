@@ -1,0 +1,6 @@
+{
+  "name": "divterm",
+  "version": "1.0.0",
+  "description": "Tells the DivTerm window whether this session is working, waiting or done and, only if you turn it on in the settings, what it says and does, and lets you send it messages, answer its permission requests and questions, and stop it from there",
+  "author": { "name": "DivTerm" }
+}

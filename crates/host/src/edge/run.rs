@@ -1,0 +1,301 @@
+//! つながりと糸。来たものを順に `step` へ渡し、返ってきたものを送る。
+#![allow(clippy::disallowed_types)]
+
+use std::collections::HashMap;
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::net::{IpAddr, Ipv4Addr, Shutdown, TcpListener, TcpStream};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::os::unix::process::CommandExt;
+use std::process::{Command, ExitCode, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{Sender, channel};
+use std::thread;
+use std::time::Duration;
+
+use super::{pair, place, wire};
+use crate::prim::Link;
+use crate::step::{Event, Grant, Send, State, step};
+
+const PORT: u16 = 47160;
+/// プラグインの 1 行は 300 KB まで。
+const LONGEST_LINE: u64 = 4 << 20;
+const WRITE_WAIT: Duration = Duration::from_secs(5);
+const START_WAIT: Duration = Duration::from_millis(100);
+const START_TRIES: u32 = 50;
+const TAILSCALE: [&str; 2] = [
+    "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
+    "tailscale",
+];
+
+static LINKS: AtomicU64 = AtomicU64::new(1);
+
+enum Wire {
+    Unix(UnixStream),
+    Tcp(TcpStream),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Role {
+    Plugin,
+    Stranger,
+    Phone,
+}
+
+enum Came {
+    Opened(Link, Role, Wire),
+    Line(Link, String),
+    Closed(Link),
+}
+
+impl Wire {
+    fn send(&mut self, line: &str) -> io::Result<()> {
+        let bytes = format!("{line}\n");
+        match self {
+            Wire::Unix(stream) => stream.write_all(bytes.as_bytes()),
+            Wire::Tcp(stream) => stream.write_all(bytes.as_bytes()),
+        }
+    }
+
+    fn close(&self) {
+        let _ = match self {
+            Wire::Unix(stream) => stream.shutdown(Shutdown::Both),
+            Wire::Tcp(stream) => stream.shutdown(Shutdown::Both),
+        };
+    }
+}
+
+fn read_lines(link: Link, stream: impl Read, came: &Sender<Came>) {
+    let mut reader = BufReader::new(stream);
+    loop {
+        let mut line = String::new();
+        let read = (&mut reader).take(LONGEST_LINE).read_line(&mut line);
+        // 長すぎる行は、終わりの改行がない
+        if !read.is_ok_and(|count| count > 0) || !line.ends_with('\n') {
+            break;
+        }
+        if came.send(Came::Line(link, line)).is_err() {
+            return;
+        }
+    }
+    let _ = came.send(Came::Closed(link));
+}
+
+fn opened(
+    came: &Sender<Came>,
+    role: Role,
+    wire: Wire,
+    reader: impl Read + std::marker::Send + 'static,
+) {
+    let Some(link) = Link::new(LINKS.fetch_add(1, Ordering::Relaxed)) else {
+        return;
+    };
+    if came.send(Came::Opened(link, role, wire)).is_ok() {
+        let came = came.clone();
+        thread::spawn(move || read_lines(link, reader, &came));
+    }
+}
+
+fn accept_plugins(listener: &UnixListener, came: &Sender<Came>) {
+    for stream in listener.incoming().flatten() {
+        let _ = stream.set_write_timeout(Some(WRITE_WAIT));
+        if let Ok(reader) = stream.try_clone() {
+            opened(came, Role::Plugin, Wire::Unix(stream), reader);
+        }
+    }
+}
+
+fn accept_phones(listener: &TcpListener, came: &Sender<Came>) {
+    for stream in listener.incoming().flatten() {
+        let _ = stream.set_write_timeout(Some(WRITE_WAIT));
+        let _ = stream.set_nodelay(true);
+        if let Ok(reader) = stream.try_clone() {
+            opened(came, Role::Stranger, Wire::Tcp(stream), reader);
+        }
+    }
+}
+
+/// Tailscale の中の番地。外には口を開けない。
+fn tailnet() -> Option<IpAddr> {
+    TAILSCALE.iter().find_map(|program| {
+        let said = Command::new(program)
+            .args(["ip", "-4"])
+            .stderr(Stdio::null())
+            .output()
+            .ok()?;
+        String::from_utf8(said.stdout)
+            .ok()?
+            .lines()
+            .next()?
+            .trim()
+            .parse()
+            .ok()
+    })
+}
+
+fn events(role: Role, link: Link, line: &str) -> (Role, Option<Event>) {
+    match role {
+        Role::Plugin => (role, wire::from_plugin(link, line)),
+        Role::Phone => (role, wire::from_phone(link, line)),
+        Role::Stranger => match wire::token_of(line).and_then(|token| pair::grant_of(&token)) {
+            Some(grant) => (Role::Phone, Some(Event::PhoneJoined(link, grant))),
+            None => (role, None),
+        },
+    }
+}
+
+fn deliver(wires: &mut HashMap<Link, (Role, Wire)>, sends: Vec<Send>) {
+    for send in sends {
+        let (link, line) = match send {
+            Send::Plugin(link, order) => (link, wire::to_plugin(&order)),
+            Send::Phone(link, note) => (link, wire::to_phone(&note)),
+        };
+        if let Some((_, wire)) = wires.get_mut(&link) {
+            // 読む側が、切れたことに気づいて片付ける
+            if wire.send(&line).is_err() {
+                wire.close();
+            }
+        }
+    }
+}
+
+fn serve() -> io::Result<()> {
+    let socket = place::socket()?;
+    if UnixStream::connect(&socket).is_ok() {
+        return Ok(());
+    }
+    let _ = std::fs::remove_file(&socket);
+    let plugins = UnixListener::bind(&socket)?;
+    let home = tailnet().unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST));
+    let phones = TcpListener::bind((home, PORT))?;
+    std::fs::write(place::address()?, format!("{home}:{PORT}\n"))?;
+    let (came, comes) = channel();
+    let for_phones = came.clone();
+    thread::spawn(move || accept_plugins(&plugins, &came));
+    thread::spawn(move || accept_phones(&phones, &for_phones));
+
+    let mut wires: HashMap<Link, (Role, Wire)> = HashMap::new();
+    let mut state = State::default();
+    for came in comes {
+        let event = match came {
+            Came::Opened(link, role, wire) => {
+                wires.insert(link, (role, wire));
+                None
+            }
+            Came::Line(link, line) => wires.get_mut(&link).and_then(|(role, wire)| {
+                let (now, event) = events(*role, link, line.trim_end());
+                // 合言葉の合わない相手とは、話さない
+                if now == Role::Stranger {
+                    wire.close();
+                }
+                *role = now;
+                event
+            }),
+            Came::Closed(link) => wires.remove(&link).and_then(|(role, _)| match role {
+                Role::Plugin => Some(Event::PluginLeft(link)),
+                Role::Phone => Some(Event::PhoneLeft(link)),
+                Role::Stranger => None,
+            }),
+        };
+        if let Some(event) = event {
+            let (next, sends) = step(state, event);
+            state = next;
+            deliver(&mut wires, sends);
+        }
+    }
+    Ok(())
+}
+
+/// サーバーが動いていなければ、端末を閉じても残る形で始める。
+fn ensure_host() -> io::Result<()> {
+    let socket = place::socket()?;
+    if UnixStream::connect(&socket).is_ok() {
+        return Ok(());
+    }
+    let mut host = Command::new(std::env::current_exe()?);
+    host.arg("serve")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0);
+    host.spawn()?;
+    for _ in 0..START_TRIES {
+        thread::sleep(START_WAIT);
+        if UnixStream::connect(&socket).is_ok() {
+            return Ok(());
+        }
+    }
+    Err(io::Error::other("サーバーを始められません"))
+}
+
+fn claude(rest: &[String]) -> io::Result<()> {
+    ensure_host()?;
+    let plugin = place::lay_plugin()?;
+    let failed = Command::new("claude")
+        .args(rest)
+        .env("CLAUDE_CODE_PLUGIN_DIRS", plugin)
+        .env("DIVTERM_CLI", std::env::current_exe()?)
+        .exec();
+    Err(failed)
+}
+
+/// プラグインの子として動き、標準入出力をサーバーにつなぐ。
+fn plugin() -> io::Result<()> {
+    let mut stream = UnixStream::connect(place::socket()?)?;
+    let folder = std::env::current_dir().ok();
+    let name = folder
+        .as_ref()
+        .and_then(|path| path.file_name())
+        .map(|name| name.to_string_lossy().into_owned());
+    let hello = serde_json::json!({"hello": {"folder": name}});
+    stream.write_all(format!("{hello}\n").as_bytes())?;
+    let mut back = stream.try_clone()?;
+    thread::spawn(move || {
+        let _ = pour(&mut io::stdin().lock(), &mut stream);
+        let _ = stream.shutdown(Shutdown::Both);
+    });
+    pour(&mut back, &mut io::stdout().lock())
+}
+
+/// `io::copy` は、行の途中でためることがある。
+fn pour(from: &mut impl Read, to: &mut impl Write) -> io::Result<()> {
+    let mut bytes = [0u8; 16 << 10];
+    loop {
+        let count = from.read(&mut bytes)?;
+        let Some(read) = bytes.get(..count).filter(|read| !read.is_empty()) else {
+            return Ok(());
+        };
+        to.write_all(read)?;
+        to.flush()?;
+    }
+}
+
+const HELP: &str = "使い方：
+  divterm-next claude [claude の引数…]   iPhone から見える claude を始める
+  divterm-next pair [--can-allow|--read-only]   iPhone をつなぐ QR を出す
+  divterm-next serve                     サーバーを前で動かす";
+
+pub fn start() -> ExitCode {
+    let words: Vec<String> = std::env::args().skip(1).collect();
+    let (order, rest) = words
+        .split_first()
+        .map_or(("", &[][..]), |(order, rest)| (order.as_str(), rest));
+    let done = match (order, rest.first().map(String::as_str)) {
+        ("serve", None) => serve(),
+        ("claude", _) => claude(rest),
+        ("plugin", None) => plugin(),
+        ("pair", None) => ensure_host().and_then(|()| pair::show(Grant::Type)),
+        ("pair", Some("--can-allow")) => ensure_host().and_then(|()| pair::show(Grant::Allow)),
+        ("pair", Some("--read-only")) => ensure_host().and_then(|()| pair::show(Grant::Read)),
+        _ => {
+            println!("{HELP}");
+            return ExitCode::from(2);
+        }
+    };
+    match done {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("divterm-next：{error}");
+            ExitCode::FAILURE
+        }
+    }
+}

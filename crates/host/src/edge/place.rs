@@ -1,0 +1,82 @@
+//! 置き場。今の DivTerm とは別の名前にする。
+#![allow(clippy::disallowed_types)]
+
+use std::fs;
+use std::io;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
+
+const NAME: &str = "divterm-next";
+const FILES: [(&str, &str); 3] = [
+    (
+        ".claude-plugin/plugin.json",
+        include_str!("../../plugin/.claude-plugin/plugin.json"),
+    ),
+    (
+        "hooks/hooks.json",
+        include_str!("../../plugin/hooks/hooks.json"),
+    ),
+    (
+        "hooks/register.js",
+        include_str!("../../plugin/hooks/register.js"),
+    ),
+];
+
+fn home() -> io::Result<PathBuf> {
+    let home = std::env::var_os("HOME").ok_or_else(|| io::Error::other("HOME がありません"))?;
+    Ok(PathBuf::from(home))
+}
+
+fn made(folder: PathBuf) -> io::Result<PathBuf> {
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&folder)?;
+    Ok(folder)
+}
+
+pub fn state() -> io::Result<PathBuf> {
+    made(home()?.join(".local/state").join(NAME))
+}
+
+pub fn socket() -> io::Result<PathBuf> {
+    Ok(state()?.join("host.sock"))
+}
+
+/// iPhone がつなぐ先。サーバーが書く。
+pub fn address() -> io::Result<PathBuf> {
+    Ok(state()?.join("address"))
+}
+
+pub fn tokens() -> io::Result<PathBuf> {
+    Ok(state()?.join("tokens"))
+}
+
+/// 持ち主だけが読めるファイルに、書き足す。
+pub fn append_private(path: &Path, text: &str) -> io::Result<()> {
+    use std::io::Write;
+    let mut file = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .open(path)?;
+    file.write_all(text.as_bytes())
+}
+
+/// プラグインを、版の名前のない道に置く。開いているシェルは、古い道を持ち続ける。
+pub fn lay_plugin() -> io::Result<PathBuf> {
+    let folder = made(home()?.join(".local/share").join(NAME))?.join("plugin");
+    for (name, text) in FILES {
+        let place = folder.join(name);
+        if fs::read_to_string(&place).is_ok_and(|found| found == text) {
+            continue;
+        }
+        if let Some(parent) = place.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let fresh = place.with_extension("new");
+        fs::write(&fresh, text)?;
+        fs::rename(&fresh, &place)?;
+    }
+    Ok(folder)
+}
