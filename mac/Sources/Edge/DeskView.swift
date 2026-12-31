@@ -29,21 +29,23 @@ struct TreeView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
       }
-      .padding(2).background(Ink.ground.opacity(store.opacity))
+      .padding(2)
       .overlay(alignment: .top) { (name == focus ? Ink.blue : Ink.face).frame(height: 1) }
     case .split(.side, let share, let first, let second):
       GeometryReader { room in
-        HStack(spacing: 1) {
+        HStack(spacing: 0) {
           TreeView(store: store, tree: first, focus: focus, isShown: isShown)
             .frame(width: max((room.size.width - 1) * CGFloat(share.percent) / 100, 1))
+          Ink.face.frame(width: 1)
           TreeView(store: store, tree: second, focus: focus, isShown: isShown)
         }
       }
     case .split(.stack, let share, let first, let second):
       GeometryReader { room in
-        VStack(spacing: 1) {
+        VStack(spacing: 0) {
           TreeView(store: store, tree: first, focus: focus, isShown: isShown)
             .frame(height: max((room.size.height - 1) * CGFloat(share.percent) / 100, 1))
+          Ink.face.frame(height: 1)
           TreeView(store: store, tree: second, focus: focus, isShown: isShown)
         }
       }
@@ -95,7 +97,9 @@ struct SidebarView: View {
       Button("＋ Space") { store.openSpace() }
         .buttonStyle(.plain).foregroundStyle(Ink.dim).padding(8)
     }
-    .frame(width: store.sidebarWidth).background(Ink.board)
+    // 上は、窓の 3 つのボタンの分を空ける。色は塗らない。窓の背景が、そのまま見える
+    .padding(.top, Bar.height).frame(width: store.sidebarWidth)
+    .overlay(alignment: .trailing) { Ink.face.frame(width: 1) }
     .overlay(alignment: .trailing) { SidebarEdge(store: store) }
   }
 
@@ -136,10 +140,17 @@ struct SidebarView: View {
         Spacer()
       }
       .font(.small11).lineLimit(1).padding(.horizontal, 14).padding(.vertical, 3)
-      .background(isHere ? Ink.face : SwiftUI.Color.clear)
+      .overlay(alignment: .leading) { (isHere ? Ink.blue : SwiftUI.Color.clear).frame(width: 2) }
+      .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
   }
+}
+
+/// 一番上の行。窓の 3 つのボタンと、同じ高さ。
+enum Bar {
+  static let height: CGFloat = 28
+  static let lights: CGFloat = 76
 }
 
 struct TabBarView: View {
@@ -148,6 +159,8 @@ struct TabBarView: View {
 
   var body: some View {
     HStack(spacing: 1) {
+      // 横の一覧をしまった時は、窓の 3 つのボタンの分を空ける
+      if !store.showsSidebar { SwiftUI.Color.clear.frame(width: Bar.lights) }
       let counted = store.manners.counted(space.tabs).map(\.id)
       ForEach(space.tabs) { tab in
         let isFront = space.front == .tab(tab.id)
@@ -157,8 +170,11 @@ struct TabBarView: View {
         } label: {
           Text("\(number)\(store.title(of: tab).text)")
             .font(.small11).lineLimit(1).foregroundStyle(isFront ? Ink.text : Ink.dim)
-            .padding(.horizontal, 12).frame(height: 26)
-            .background(isFront ? Ink.ground : Ink.board)
+            .padding(.horizontal, 12).frame(height: Bar.height)
+            .overlay(alignment: .bottom) {
+              (isFront ? Ink.blue : SwiftUI.Color.clear).frame(height: 2)
+            }
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
       }
@@ -166,7 +182,7 @@ struct TabBarView: View {
       Text(store.status.text).font(.small11).foregroundStyle(Ink.dim).lineLimit(1)
         .padding(.trailing, 10)
     }
-    .frame(height: 26).background(Ink.floor)
+    .frame(height: Bar.height)
   }
 }
 
@@ -181,7 +197,7 @@ private struct RenameField: View {
     TextField("Space の名前", text: $text)
       .textFieldStyle(.plain).font(.small11).focused($isTyping)
       .padding(.horizontal, 6).padding(.vertical, 3)
-      .background(Ink.floor, in: RoundedRectangle(cornerRadius: 4))
+      .background(Ink.face.opacity(0.6), in: RoundedRectangle(cornerRadius: 4))
       .padding(.horizontal, 10)
       .onAppear {
         text = space.name.text.allSatisfy(\.isNumber) ? "" : space.name.text
@@ -220,7 +236,7 @@ private struct SidebarEdge: View {
   }
 }
 
-/// 窓を透かし、向こうをぼかす。端末の背景は、この上に、濃さを付けて塗る。
+/// 窓を透かし、向こうをぼかす。背景の色は、この上に、濃さを付けて 1 枚だけ塗る。
 private struct WindowBack: NSViewRepresentable {
   let blurs: Bool
 
@@ -259,7 +275,7 @@ struct DeskView: View {
                   let isFront = each.id == desk.front && each.front == .tab(tab.id)
                   let shown = store.isZoomed && isFront ? Tree.leaf(tab.focus) : tab.tree
                   TreeView(store: store, tree: shown, focus: tab.focus, isShown: isFront)
-                    .background(Ink.face).opacity(isFront ? 1 : 0).allowsHitTesting(isFront)
+                    .opacity(isFront ? 1 : 0).allowsHitTesting(isFront)
                 }
               }
             }
@@ -269,7 +285,6 @@ struct DeskView: View {
               Text("⌘T で開きます。⌘D で右に、⇧⌘D で下に分けます。").foregroundStyle(Ink.mid)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Ink.ground.opacity(store.opacity))
           }
         }
         HStack(spacing: 12) {
@@ -282,10 +297,19 @@ struct DeskView: View {
           Text(store.notice.text).foregroundStyle(Ink.green)
           Spacer()
         }
-        .font(.small11).padding(.horizontal, 10).frame(height: 22).background(Ink.floor)
+        .font(.small11).padding(.horizontal, 10).frame(height: 22)
+        .overlay(alignment: .top) { Ink.face.frame(height: 1) }
       }
     }
     .font(.body13).foregroundStyle(Ink.text)
-    .background(WindowBack(blurs: store.blurs).ignoresSafeArea())
+    .ignoresSafeArea(.container, edges: .top)
+    // 背景は、窓の全体に 1 枚だけ。横の一覧・タブの行・端末・下の行は、この上に透明で乗る
+    .background {
+      ZStack {
+        WindowBack(blurs: store.blurs)
+        Ink.ground.opacity(store.opacity)
+      }
+      .ignoresSafeArea()
+    }
   }
 }

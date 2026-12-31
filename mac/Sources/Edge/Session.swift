@@ -85,7 +85,7 @@ final class KeeperLink: @unchecked Sendable {
 
   init(name: PaneName, socket: URL) {
     self.name = name
-    let font = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+    let font = Face.terminal(family: Face.family, size: 13)
     view = ComposingTerminalView(frame: NSRect(x: 0, y: 0, width: 640, height: 400), font: font)
     super.init()
     view.terminalDelegate = self
@@ -93,6 +93,8 @@ final class KeeperLink: @unchecked Sendable {
     view.nativeBackgroundColor = .clear
     // 部品は、始めに自分の層を黒く塗る。色を替えても、そのまま残る
     view.layer?.backgroundColor = .clear
+    // 右の端のスクロールの棒は、別の色の帯になる。出さない（回して送るのは、そのまま効く）
+    for bar in view.subviews where bar is NSScroller { bar.isHidden = true }
     view.nativeForegroundColor = NSColor(Ink.text)
     view.installColors(Ink.palette)
     let made = KeeperLink(

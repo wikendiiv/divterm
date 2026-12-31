@@ -14,8 +14,8 @@ import Observation
   private(set) var trouble = ""
   private(set) var board = Board.empty
   private(set) var showsSidebar = true
-  /// 端末の背景の濃さ。設定の `background-opacity`。なければ、今の DivTerm と同じ 0.85。
-  private(set) var opacity = 0.85
+  /// 窓の背景の濃さ。設定の `background-opacity`。なければ、Ghostty の設定と同じ 0.95。
+  private(set) var opacity = 0.95
   /// 背景の向こうを、ぼかすか。設定の `background-blur = false` で切る。
   private(set) var blurs = true
   /// 横の一覧の幅。境目を引いて変える。アプリが覚える。
@@ -84,6 +84,9 @@ import Observation
     return changed == 0 ? name : "\(name) ±\(changed)"
   }
   private var fontSize: CGFloat = 13
+  /// 設定の `font-family` と `font-size`。なければ、Ghostty の既定（JetBrains Mono の 13）。
+  private var fontFamily = Face.family
+  private var baseSize: CGFloat = 13
   /// 作業ツリーを置く所（設定の `worktree-directory`）。
   private(set) var worktrees: Label?
   private var keymap = Keymap.standard
@@ -359,7 +362,11 @@ import Observation
     let values = all("keybind")
     opacity =
       all("background-opacity").last.flatMap { Double($0.text) }.map { min(max($0, 0.2), 1) }
-      ?? 0.85
+      ?? 0.95
+    fontFamily = all("font-family").last?.text ?? Face.family
+    baseSize =
+      all("font-size").last.flatMap { Double($0.text) }.map { CGFloat(min(max($0, 6), 40)) } ?? 13
+    resize(font: baseSize)
     blurs = all("background-blur").last?.text != "false"
     let compat: Compat = all("herdr-compat").last == Label(text: "true") ? .on : .off
     // 切の間は、プラグインのフォルダも読まない
@@ -452,7 +459,7 @@ import Observation
   private func resize(font size: CGFloat) {
     fontSize = size
     for session in sessions.values {
-      session.view.font = NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
+      session.view.font = Face.terminal(family: fontFamily, size: size)
     }
   }
 
@@ -522,7 +529,7 @@ import Observation
     case .toggleZoom: isZoomed.toggle()
     case .increaseFontSize: resize(font: min(fontSize + 1, 40))
     case .decreaseFontSize: resize(font: max(fontSize - 1, 6))
-    case .resetFontSize: resize(font: 13)
+    case .resetFontSize: resize(font: baseSize)
     case .newWorktree: newWorktree()
     case .clearPane:
       // 手元の画面とさかのぼれる分を消し、中のプログラムに描き直させる（Ctrl+L）
@@ -697,7 +704,7 @@ import Observation
   private func attach(_ name: PaneName) {
     let session = Session(name: name, socket: Self.socket(name))
     session.onEnd = { [weak self] in self?.ended(name) }
-    session.view.font = NSFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
+    session.view.font = Face.terminal(family: fontFamily, size: fontSize)
     session.onLink = { [weak self] link in self?.openLink(link, from: name) }
     sessions[name] = session
   }

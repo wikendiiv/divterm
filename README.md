@@ -78,7 +78,8 @@ mac/install                            # Mac のアプリを ~/Applications/DivT
 - 下の点は、同じタブのペイン。押すと移ります。`claude` のペインは会話で開き、上の「会話｜端末」で替えられます。
 - 端末は、押すと iPhone の鍵盤が出ます。その上の帯に、esc・⇥・ctrl・⌥・⌘・矢印。ctrl・⌥・⌘ は、押してから次の 1 字を打ちます。
 - 通知は、許可・質問・計画を待つ時と、回が終わった時。回が終わった知らせは、Mac を 2 分触っていない時だけ送ります。
-- Mac のアプリの背景は透けます。`~/.config/divterm/config` の `background-opacity`（0.2〜1、なければ 0.85）と `background-blur = false` で変えます。横の一覧の幅は、右の境目を引いて変えます。
+- Mac のアプリの背景は、窓の全体に 1 枚です。横の一覧・タブの行・端末・下の行は、同じ色の上に乗ります。タイトルバーはなく、タブの行が一番上です。`~/.config/divterm/config` の `background-opacity`（0.2〜1、なければ 0.95）と `background-blur = false` で変えます。横の一覧の幅は、右の境目を引いて変えます。
+- 字は、Ghostty と同じ JetBrains Mono の 13 です。記号は Symbols Nerd Font から取ります。どちらもアプリの中に持ち、Mac には足しません（`mac/Sources/Edge/Fonts`。ライセンスの文も同じ所）。`font-family` と `font-size` で変えます。
 - アプリの外で始めた端末（`divterm-next shell`、iPhone から開いたもの）も、Mac のアプリに新しいタブとして出ます。
 - キーは、herdr の設定（`~/.config/herdr/config.toml` の `[keys]`）と同じ割り当てが既定です。⌘K で画面を消し、⌘⌥R で Space に名前を付けます。横の一覧の Space の下に、ブランチと変更の数が出ます。
 - まだない操作：端末の中の検索（⌘F）。

@@ -34,8 +34,30 @@ extension SwiftUI.Color {
   }
 }
 
+/// 字。Ghostty と同じ JetBrains Mono と、記号の Symbols Nerd Font を、アプリの中に持つ。Mac には足さない。
+enum Face {
+  static let family = "JetBrains Mono"
+  static let symbols = "Symbols Nerd Font"
+
+  /// アプリの中の字を、このアプリだけで使えるようにする。起動の時に 1 度。
+  static func register() {
+    let found = Bundle.main.urls(forResourcesWithExtension: "ttf", subdirectory: nil) ?? []
+    for file in found { CTFontManagerRegisterFontsForURL(file as CFURL, .process, nil) }
+  }
+
+  /// 端末の字。名前の字がなければ、JetBrains Mono。足りない記号は、Symbols Nerd Font から取る。
+  static func terminal(family: String, size: CGFloat) -> NSFont {
+    let base =
+      NSFont(name: family, size: size) ?? NSFont(name: Face.family, size: size)
+      ?? NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
+    let extra = NSFontDescriptor(fontAttributes: [.family: symbols])
+    let described = base.fontDescriptor.addingAttributes([.cascadeList: [extra]])
+    return NSFont(descriptor: described, size: size) ?? base
+  }
+}
+
 extension Font {
-  static let body13 = Font.system(size: 13, design: .monospaced)
-  static let bold13 = Font.system(size: 13, weight: .bold, design: .monospaced)
-  static let small11 = Font.system(size: 11, design: .monospaced)
+  static let body13 = Font.custom(Face.family, fixedSize: 13)
+  static let bold13 = Font.custom(Face.family, fixedSize: 13).weight(.bold)
+  static let small11 = Font.custom(Face.family, fixedSize: 11)
 }

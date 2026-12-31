@@ -3,6 +3,8 @@ import SwiftUI
 @main struct DivTermNextApp: App {
   @State private var store = Store()
 
+  init() { Face.register() }
+
   var body: some Scene {
     WindowGroup("DivTerm Next") {
       DeskView(store: store)
@@ -15,6 +17,8 @@ import SwiftUI
           #endif
         }
     }
+    // タイトルバーは出さない。中身を、窓の上の端まで広げる（Ghostty の `macos-titlebar-style = tabs` と同じ形）
+    .windowStyle(.hiddenTitleBar)
     // キーは、設定の割り当て（`Keymap`）で受ける。メニューは、押して使う分だけ
     .commands {
       CommandGroup(replacing: .newItem) {
